@@ -1,23 +1,25 @@
 """
-Tracking reader: opens each delivery agent's tracking page, reads it with Claude,
-and writes results.json (import that file into the Tracking Bridge page).
+Tracking reader. Opens each delivery agent's tracking page, reads it with Claude,
+and returns the events exactly as the carrier wrote them.
 
 Setup (once):
   pip install anthropic playwright
   playwright install chromium
-  set ANTHROPIC_API_KEY=your_key        (Windows)   |   export ANTHROPIC_API_KEY=your_key  (Mac/Linux)
+  PowerShell:  $env:ANTHROPIC_API_KEY="your_key"
 
-Use:
-  1. In the Tracking Bridge page click "Export bookings (CSV)" -> bookings.csv
-  2. python tracker.py bookings.csv
-  3. In the page click "Import results (JSON)" and choose results.json
+Two ways to use it:
+  A) Live, from the page:   python tracker.py --serve
+     Leave it running. In the page click "Get latest update" or "Update all".
+  B) Batch:                 python tracker.py bookings.csv   ->  results.json
+     Then use "Import results (JSON)" in the page.
 """
-import csv, json, sys, datetime
-from urllib.parse import quote
+import csv, json, os, sys, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from anthropic import Anthropic
 from playwright.sync_api import sync_playwright
 
 MODEL = "claude-sonnet-5-5"
+ALLOWED_ORIGIN = os.environ.get("TRACKER_ORIGIN", "https://tracking.sobinupreti.com.np")
 URLS = {
  "dpduk":"https://www.dpd.co.uk/apps/tracking/?reference={t}",
  "fedex":"https://www.fedex.com/fedextrack/?trknbr={t}",
@@ -36,53 +38,92 @@ URLS = {
 }
 client = Anthropic()
 norm = lambda s: " ".join(str(s).split()).lower()
-
-def read_page(page, url):
-    page.goto(url, wait_until="networkidle", timeout=60000)
-    page.wait_for_timeout(4000)
-    return page.inner_text("body")[:15000]
+now = lambda: datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 def extract(carrier, tracking, text):
     msg = client.messages.create(model=MODEL, max_tokens=2000, messages=[{"role":"user","content":
       f"Text copied from {carrier}'s tracking page for number {tracking}. Extract the tracking events. "
       "Copy status wording, place and date/time EXACTLY as written; never translate, reword or invent. "
       "Newest first. JSON only, no backticks: "
-      '{"found":bool,"events":[{"status":"","location":"","time":""}]}\n\nTEXT:\n' + text}])
+      '{"found":bool,"events":[{"status":"","location":"","time":""}]}\n\nTEXT:\n' + text[:15000]}])
     raw = msg.content[0].text.replace("```json","").replace("```","").strip()
     return json.loads(raw)
 
-def run(path):
+def events_from_text(carrier, tracking, text):
+    """Ask Claude, then keep only events whose wording really appears in the text."""
+    t = norm(text)
+    data = extract(carrier, tracking, text)
+    ev = [e for e in data.get("events", []) if e.get("status") and norm(e["status"]) in t]
+    return ev
+
+def read_text(body):
+    res = {"checked_at": now()}
+    try:
+        ev = events_from_text(body.get("carrier",""), body.get("tracking",""), body.get("text",""))
+        if ev: res["events"] = ev
+        else: res["error"] = "No events found in that text"
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+    return res
+
+def track_one(page, r):
+    res = {"booking":r.get("booking",""),"tracking":r["tracking"],"carrier":r["carrier"],"checked_at":now()}
+    url = r.get("link") or URLS.get(r["carrier"],"").format(t=r["tracking"])
+    if not url:
+        res["error"] = "No tracking link for this agent"; return res
+    res["url"] = url
+    try:
+        page.goto(url, wait_until="networkidle", timeout=60000)
+        page.wait_for_timeout(4000)
+        text = page.inner_text("body")[:15000]
+        if r["tracking"][-6:].lower() not in text.lower():
+            res["error"] = "Page did not show this tracking number (blocked, not loaded, or wrong link)"
+        else:
+            ev = events_from_text(r["carrier"], r["tracking"], text)
+            if ev: res["events"] = ev
+            else: res["error"] = "No events found on the page"
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+    return res
+
+def run_csv(path):
     out = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
+        browser = p.chromium.launch(headless=True); page = browser.new_page()
         for r in csv.DictReader(open(path, encoding="utf-8-sig")):
-            res = {"booking":r["booking"],"tracking":r["tracking"],"carrier":r["carrier"],
-                   "checked_at":datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
-            custom_link = r.get("link", "")
-            url = (custom_link.replace("{t}", quote(r["tracking"], safe=""))
-                   if custom_link else URLS.get(r["carrier"],"").format(t=r["tracking"]))
-            if not url:
-                res["error"] = "No tracking link for this agent"; out.append(res); continue
-            res["url"] = url
-            try:
-                text = read_page(page, url)
-                if r["tracking"][-6:].lower() not in text.lower():
-                    res["error"] = "Page did not show this tracking number (blocked, not loaded, or wrong link)"
-                else:
-                    data = extract(r["carrier"], r["tracking"], text)
-                    t = norm(text)
-                    # keep only events whose wording really appears on the page
-                    ev = [e for e in data.get("events", []) if e.get("status") and norm(e["status"]) in t]
-                    if ev: res["events"] = ev
-                    else: res["error"] = "No events found on the page"
-            except Exception as e:
-                res["error"] = f"{type(e).__name__}: {str(e)[:150]}"
+            res = track_one(page, r)
             print(res["booking"], res["tracking"], res.get("error") or res["events"][0]["status"])
             out.append(res)
         browser.close()
     json.dump(out, open("results.json","w",encoding="utf-8"), ensure_ascii=False, indent=1)
     print("Wrote results.json")
 
+def serve(port=8765):
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True); page = browser.new_page()
+        class H(BaseHTTPRequestHandler):
+            def cors(self):
+                if self.headers.get("Origin") == ALLOWED_ORIGIN:
+                    self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                    self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Private-Network", "true")
+            def do_OPTIONS(self):
+                self.send_response(204); self.cors(); self.end_headers()
+            def do_POST(self):
+                if self.headers.get("Origin") != ALLOWED_ORIGIN:
+                    self.send_response(403); self.end_headers(); return
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                res = read_text(body) if self.path == "/read" else track_one(page, body)
+                print(self.path, body.get("tracking",""), res.get("error") or "ok")
+                data = json.dumps(res, ensure_ascii=False).encode()
+                self.send_response(200); self.cors()
+                self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+            def log_message(self, *a): pass
+        print(f"Reader running on http://localhost:{port} for {ALLOWED_ORIGIN}. Leave this window open.")
+        HTTPServer(("127.0.0.1", port), H).serve_forever()
+
 if __name__ == "__main__":
-    run(sys.argv[1] if len(sys.argv) > 1 else "bookings.csv")
+    if "--serve" in sys.argv: serve()
+    else: run_csv(sys.argv[1] if len(sys.argv) > 1 else "bookings.csv")
