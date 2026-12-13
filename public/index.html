@@ -156,7 +156,7 @@ function renderPanel(){
  <input id="ms" placeholder="Status, e.g. Out for delivery"><input id="ml" placeholder="Location (optional)" style="margin-top:6px">
  <div class="row"><button id="madd">Add to timeline</button></div>
  <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No timeline entries yet.</div>'}</div>
- <div class="note">Live reading uses the private reader running on your PC (python tracker.py --serve) and your Anthropic API key. It copies events from the carrier page; blocked pages must be checked manually. Always confirm important shipments on the carrier link.</div>`;
+ <div class="note">Live reading uses the free local Ollama model through python tracker.py --serve. It copies events from the carrier page; blocked pages must be checked manually. Always confirm important shipments on the carrier link.</div>`;
  $("del").onclick=async()=>{try{await remove(r.id)}catch(e){$("connectionStatus").textContent=e.message||"Could not delete booking."}};
  $("fetch").onclick=()=>lookup(r);
  $("pr").onclick=()=>parsePaste(r);

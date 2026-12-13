@@ -1,8 +1,8 @@
 # Tracking Bridge
 
 The site saves bookings and tracking history in Cloudflare D1. Live carrier-page
-reading runs on your PC because carrier sites commonly block cloud fetches and
-the Anthropic API key must not be put in the public webpage.
+reading and AI extraction run locally on your PC using Ollama. No paid AI API
+key or per-request AI charge is required.
 
 ## Deploy the site and database
 
@@ -27,12 +27,18 @@ python -m pip install -r requirements.txt
 python -m playwright install chromium
 ```
 
-In PowerShell, set your Anthropic API key and the exact HTTPS URL of the
-deployed site, then start the reader:
+Install [Ollama for Windows](https://ollama.com/download/windows), open Ollama,
+then download the free local model once:
 
 ```powershell
-$env:ANTHROPIC_API_KEY = "your-key"
-$env:TRACKER_ORIGIN = "https://your-site.example"
+ollama pull qwen2.5:3b
+```
+
+Keep Ollama running. In PowerShell, set the exact HTTPS URL of the deployed
+site, then start the reader:
+
+```powershell
+$env:TRACKER_ORIGIN = "https://tracking.sobinupreti.com.np"
 python tracker.py --serve
 ```
 
