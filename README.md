@@ -13,17 +13,20 @@ key or per-request AI charge is required.
    not a valid ID.
 3. From this repository, apply all database migrations with
    `npx wrangler d1 migrations apply tracking-bot --remote`. If prompted, run
-   `npx wrangler login` first. The migrations create both booking and gate-pass
-   storage. If using the D1 dashboard query editor, apply
+   `npx wrangler login` first. The migrations create booking, gate-pass, and
+   login-session storage. If using the D1 dashboard query editor, apply
    `migrations/0001_create_bookings.sql` and then
-   `migrations/0002_create_gatepasses.sql`.
-4. Deploy the site and Worker: `npx wrangler deploy`.
-5. Configure the database access code: `npx wrangler secret put TRACKING_API_TOKEN`.
-   Enter a long, private value. Users enter that same value in the webpage to
-   connect to the database.
+   `migrations/0002_create_gatepasses.sql` and
+   `migrations/0003_create_auth.sql`.
+4. Configure the admin sign-in secret once with
+   `npx wrangler secret put ADMIN_PASSCODE`. Use a unique passphrase of at least
+   16 characters; the short code `4565` is not accepted. Wrangler prompts for
+   the value, which is not stored in the repository.
+5. Deploy the site and Worker: `npx wrangler deploy`.
 
-The access code protects the shared booking database; anyone with it can view
-and edit all bookings in this app. Do not publish the code.
+The browser no longer needs the D1 access code. Successful sign-in creates a
+secure, HttpOnly browser session that lasts up to 30 days or until logout. Login
+allows five failed attempts per IP per 15-minute window.
 
 ## Start the AI tracking reader on your PC
 

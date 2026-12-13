@@ -9,14 +9,19 @@
 :root{--bg:#f3f6fa;--card:#fff;--tx:#172230;--mut:#657487;--bd:#dfe6ee;--ac:#126a53;--acx:#fff;--ok:#167448;--wn:#996000;--er:#b42318;--shadow:0 5px 18px #1722300b;color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111820;--card:#19232d;--tx:#eef4f7;--mut:#a4b2bf;--bd:#2d3a46;--ac:#56b69a;--acx:#10231e;--ok:#72d2a6;--wn:#f2bd61;--er:#ff8c82;--shadow:0 5px 18px #0003;color-scheme:dark}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .w{max-width:1380px;margin:0 auto;padding:26px 22px 48px}
 .topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}
 h1{font-size:26px;letter-spacing:-.03em;margin:0 0 3px}.sub{color:var(--mut);margin:0;font-size:13px}
 h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
-.connect{display:flex;align-items:center;gap:8px;max-width:520px;width:100%}
-.connect input{min-width:0}
+.account{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .connection-status{font-size:12px;color:var(--mut);margin-top:5px}
+.login-screen{min-height:100vh;display:grid;place-items:center;padding:20px}
+.login-card{width:min(100%,390px);background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:24px;box-shadow:var(--shadow)}
+.login-card p{color:var(--mut);font-size:13px;margin:4px 0 16px}
+.login-card button{width:100%;margin-top:14px}
+.login-message{min-height:20px;color:var(--er);font-size:12px;margin-top:8px}
 .metrics{display:grid;grid-template-columns:repeat(8,minmax(110px,1fr));gap:10px;margin:0 0 18px}
 .metric{min-height:82px;text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
 .metric:hover,.metric.active{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
@@ -59,16 +64,26 @@ button:disabled{opacity:.6;cursor:wait}
 hr{border:0;border-top:1px solid var(--bd);margin:16px 0}
 a{color:var(--ac)}
 @media(max-width:1050px){.metrics{grid-template-columns:repeat(4,minmax(110px,1fr))}}
-@media(max-width:760px){.w{padding:18px 12px 32px}.topbar{display:block}.connect{margin-top:14px}.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.w{padding:18px 12px 32px}.topbar{display:block}.account{justify-content:flex-start;margin-top:14px}.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
-<div class="w">
+<div class="login-screen" id="loginScreen">
+ <form class="login-card" id="loginForm">
+  <h1>Admin sign-in</h1>
+  <p>Sign in to access the shipment dashboard.</p>
+  <label for="adminPasscode">Admin passcode</label>
+  <input id="adminPasscode" type="password" autocomplete="current-password" required maxlength="256" autofocus>
+  <button class="p" id="loginButton" type="submit">Sign in</button>
+  <div class="login-message" id="loginMessage" role="status" aria-live="polite"></div>
+ </form>
+</div>
+<div class="w" id="app" hidden>
 <header class="topbar">
  <div><h1>Shipment dashboard</h1><p class="sub">Gate passes, delivery assignments, and carrier-verified tracking in one place.</p></div>
- <div style="max-width:520px;width:100%">
-  <div class="connect"><input id="apiToken" type="password" autocomplete="current-password" aria-label="Database access code" placeholder="Database access code"><button class="p" id="connect">Connect</button></div>
-  <div class="connection-status" id="connectionStatus">Connect to the protected Cloudflare database.</div>
+ <div class="account">
+  <div class="connection-status" id="connectionStatus">Checking sign-in...</div>
+  <button type="button" id="logout">Log out</button>
  </div>
 </header>
 <section class="metrics" id="metrics" aria-label="Delivery status summary"></section>
@@ -145,7 +160,6 @@ $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det")
 function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all";
-let apiToken=sessionStorage.getItem("trackingApiToken")||"";
 const READER="http://localhost:8765";
 const NOREADER="Reader not reachable. Start python tracker.py --serve on the PC using this dashboard.";
 const FILTERS=[
@@ -155,12 +169,13 @@ const FILTERS=[
 ];
 async function api(path,options){
  const headers=new Headers(options&&options.headers||{});
- headers.set("Authorization","Bearer "+apiToken);
  if(options&&options.body)headers.set("Content-Type","application/json");
- const response=await fetch(path,{...options,headers});
+ const response=await fetch(path,{...options,headers,credentials:"same-origin"});
  if(!response.ok){
   const result=await response.json().catch(()=>({}));
-  throw new Error(result.error||"Request failed ("+response.status+")");
+  const error=new Error(result.error||"Request failed ("+response.status+")");
+  error.status=response.status;
+  throw error;
  }
  return response.status===204?null:response.json();
 }
@@ -342,12 +357,28 @@ async function lookup(r){
  catch(error){const current=$("msg");if(current)current.textContent=readerError(error)}
  finally{const current=$("fetch");if(current)current.disabled=false}
 }
-$("connect").onclick=async()=>{
- const status=$("connectionStatus"),token=$("apiToken").value.trim();
- if(!token){status.textContent="Enter the database access code first.";return}
- apiToken=token;sessionStorage.setItem("trackingApiToken",token);status.textContent="Connecting…";
- try{await loadData();status.textContent="Connected. Deliveries and gate passes are stored in Cloudflare D1."}
- catch(error){apiToken="";sessionStorage.removeItem("trackingApiToken");status.textContent=readerError(error)}
+$("loginForm").onsubmit=async event=>{
+ event.preventDefault();
+ const button=$("loginButton"),message=$("loginMessage"),passcode=$("adminPasscode").value;
+ button.disabled=true;message.textContent="Signing in…";
+ try{
+  await api("/api/login",{method:"POST",body:JSON.stringify({passcode})});
+  await loadData();
+  $("adminPasscode").value="";
+  $("app").hidden=false;$("loginScreen").hidden=true;
+  $("connectionStatus").textContent="Signed in. This browser stays signed in for up to 30 days.";
+ }catch(error){message.textContent=error.message||"Could not sign in."}
+ finally{button.disabled=false}
+};
+$("logout").onclick=async()=>{
+ const button=$("logout");button.disabled=true;
+ try{
+  await api("/api/logout",{method:"POST"});
+  rows=[];gatepasses=[];cur=null;renderAll();
+  $("app").hidden=true;$("loginScreen").hidden=false;
+  $("loginMessage").textContent="You are signed out.";
+ }catch(error){$("connectionStatus").textContent=error.message||"Could not sign out."}
+ finally{button.disabled=false}
 };
 $("add").onclick=async()=>{
  const booking=$("bk").value.trim(),tracking=$("tn").value.trim().replace(/\s+/g,""),carrier=sel.value||detect(tracking);
@@ -414,7 +445,13 @@ $("imf").onchange=async event=>{
  event.target.value="";
 };
 renderAll();
-if(apiToken){$("apiToken").value=apiToken;$("connect").click()}
+api("/api/session").then(loadData).then(()=>{
+ $("app").hidden=false;$("loginScreen").hidden=true;
+ $("connectionStatus").textContent="Signed in. This browser stays signed in for up to 30 days.";
+}).catch(error=>{
+ $("app").hidden=true;$("loginScreen").hidden=false;
+ $("loginMessage").textContent=error.status===401?"":(error.message||"Could not verify sign-in.");
+});
 </script>
 </body>
 </html>

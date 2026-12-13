@@ -1,13 +1,119 @@
-const json = (body, status = 200) =>
+const SESSION_COOKIE = "tracking_session";
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 5;
+
+const json = (body, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extraHeaders,
+    },
   });
 
-function authorized(request, env) {
-  const expected = env.TRACKING_API_TOKEN;
-  const supplied = request.headers.get("authorization") || "";
-  return Boolean(expected && supplied === `Bearer ${expected}`);
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function constantTimeEqual(left, right) {
+  const encoder = new TextEncoder();
+  const a = encoder.encode(left);
+  const b = encoder.encode(right);
+  let difference = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    difference |= (a[i] || 0) ^ (b[i] || 0);
+  }
+  return difference === 0;
+}
+
+function sessionToken(request) {
+  const cookies = request.headers.get("cookie") || "";
+  const cookie = cookies.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  return cookie ? cookie.slice(SESSION_COOKIE.length + 1) : "";
+}
+
+function sessionCookie(token, maxAge) {
+  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api; Max-Age=${maxAge}`;
+}
+
+async function hasSession(request, env) {
+  const token = sessionToken(request);
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  const tokenHash = await sha256(token);
+  const session = await env.DB.prepare(
+    "SELECT token_hash FROM sessions WHERE token_hash = ? AND expires_at > ?",
+  ).bind(tokenHash, Date.now()).first();
+  return Boolean(session);
+}
+
+async function createSession(request, env) {
+  const now = Date.now();
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const clientKey = await sha256(ip);
+  await env.DB.prepare(
+    "DELETE FROM login_attempts WHERE window_started_at <= ?",
+  ).bind(now - LOGIN_WINDOW_MS).run();
+  const attempt = await env.DB.prepare(
+    "SELECT attempts, window_started_at FROM login_attempts WHERE client_key = ?",
+  ).bind(clientKey).first();
+
+  if (attempt && attempt.attempts >= LOGIN_MAX_ATTEMPTS) {
+    const retryAfter = Math.max(1, Math.ceil(
+      (attempt.window_started_at + LOGIN_WINDOW_MS - now) / 1000,
+    ));
+    return json(
+      { error: "Too many failed sign-in attempts. Try again later." },
+      429,
+      { "retry-after": String(retryAfter) },
+    );
+  }
+
+  const input = await request.json().catch(() => null);
+  if (!input || typeof input.passcode !== "string" || input.passcode.length > 256) {
+    return json({ error: "Enter the admin passcode." }, 400);
+  }
+
+  const expected = env.ADMIN_PASSCODE;
+  if (typeof expected !== "string" || expected.length < 16) {
+    return json({ error: "Admin sign-in is not configured with a strong passcode." }, 503);
+  }
+
+  if (!constantTimeEqual(input.passcode, expected)) {
+    await env.DB.prepare(
+      `INSERT INTO login_attempts (client_key, attempts, window_started_at)
+       VALUES (?, 1, ?)
+       ON CONFLICT(client_key) DO UPDATE SET
+         attempts = CASE
+           WHEN login_attempts.window_started_at <= ? THEN 1
+           ELSE login_attempts.attempts + 1
+         END,
+         window_started_at = CASE
+           WHEN login_attempts.window_started_at <= ? THEN excluded.window_started_at
+           ELSE login_attempts.window_started_at
+         END`,
+    ).bind(clientKey, now, now - LOGIN_WINDOW_MS, now - LOGIN_WINDOW_MS).run();
+    return json({ error: "Invalid admin passcode." }, 401);
+  }
+
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const expiresAt = now + SESSION_TTL_SECONDS * 1000;
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)",
+    ).bind(await sha256(token), now, expiresAt),
+    env.DB.prepare("DELETE FROM login_attempts WHERE client_key = ?").bind(clientKey),
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+  ]);
+  return json(
+    { authenticated: true },
+    200,
+    { "set-cookie": sessionCookie(token, SESSION_TTL_SECONDS) },
+  );
 }
 
 function validBooking(value) {
@@ -65,11 +171,39 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    if (!authorized(request, env)) {
-      return json({ error: "Unauthorized. Enter the database access code." }, 401);
-    }
-
     try {
+      if (url.pathname === "/api/login") {
+        return request.method === "POST"
+          ? await createSession(request, env)
+          : json({ error: "Method not allowed." }, 405);
+      }
+
+      if (url.pathname === "/api/logout") {
+        if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+        const token = sessionToken(request);
+        if (/^[a-f0-9]{64}$/.test(token)) {
+          await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(await sha256(token)).run();
+        }
+        return json(
+          { authenticated: false },
+          200,
+          { "set-cookie": sessionCookie("", 0) },
+        );
+      }
+
+      if (url.pathname === "/api/session") {
+        if (request.method !== "GET") return json({ error: "Method not allowed." }, 405);
+        if (!await hasSession(request, env)) {
+          return json({ error: "Sign in to access the dashboard." }, 401);
+        }
+        return json({ authenticated: true });
+      }
+
+      if (!await hasSession(request, env)) {
+        return json({ error: "Sign in to access the dashboard." }, 401);
+      }
+
       if (url.pathname === "/api/bookings" && request.method === "GET") {
         const { results } = await env.DB.prepare(
           "SELECT data FROM bookings ORDER BY created DESC",
