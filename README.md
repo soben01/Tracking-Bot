@@ -6,9 +6,15 @@ key or per-request AI charge is required.
 
 ## Deploy the site and database
 
-1. Create a D1 database: `npx wrangler d1 create tracking-bot`.
-2. Put the database ID from Wrangler's output into `database_id` in `wrangler.toml`.
-3. Apply the schema: `npx wrangler d1 migrations apply tracking-bot --remote`.
+1. In Cloudflare Dashboard, open **Storage & databases → D1** and create a
+   database named `tracking-bot`, or select the existing database with that name.
+2. Copy its **Database ID** (a UUID) and replace
+   `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.toml`. The database name alone is
+   not a valid ID.
+3. From this repository, apply the schema with
+   `npx wrangler d1 migrations apply tracking-bot --remote`. If prompted, run
+   `npx wrangler login` first. Alternatively, run the SQL in
+   `migrations/0001_create_bookings.sql` in the D1 dashboard's query editor.
 4. Deploy the site and Worker: `npx wrangler deploy`.
 5. Configure the database access code: `npx wrangler secret put TRACKING_API_TOKEN`.
    Enter a long, private value. Users enter that same value in the webpage to
