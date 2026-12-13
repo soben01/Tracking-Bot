@@ -99,11 +99,19 @@ a{color:var(--ac)}
   </section>
   <section class="c">
    <h2>Import Gate Pass</h2>
-   <p class="mut">Upload the Office Copy PDF. For side-by-side copies, only the left-hand Office Copy is read; the Forwarder Copy is ignored.</p>
+   <p class="mut">Upload a searchable Office Copy PDF (8 MB max). Cloudflare reads the left-hand Office Copy when both copies are side by side; the Forwarder Copy is ignored. The PDF itself is never stored.</p>
    <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
    <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
    <div class="connection-status" id="gatepassStatus">Parsed gate pass and parcel data are stored in D1; the PDF file itself is not retained.</div>
    <div id="gatepassList"></div>
+  </section>
+  <section class="c">
+   <h2>Email notifications</h2>
+   <p class="mut">Admin recipients only. Alerts are sent on each carrier refresh recording Delivered, Missed, RTO, or Exception. The daily PDF uses the latest saved data and does not run a carrier scan.</p>
+   <label for="notificationRecipients">Admin email addresses (one per line)</label>
+   <textarea id="notificationRecipients" autocomplete="off" placeholder="Enter an admin recipient address"></textarea>
+   <div class="row"><button class="p" id="saveNotificationSettings" type="button">Save email settings</button></div>
+   <div class="connection-status" id="notificationSettingsStatus" role="status" aria-live="polite"></div>
   </section>
   <section class="c">
    <div class="card-head"><h2>Deliveries</h2><span class="mut" id="deliveryCount"></span></div>
@@ -160,7 +168,6 @@ $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det")
 function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all";
-const READER="http://localhost:8765";
 const NOREADER="Reader not reachable. Start python tracker.py --serve on the PC using this dashboard.";
 const FILTERS=[
  ["all","All deliveries"],["pending","Pending"],["transit","In transit"],
@@ -231,16 +238,24 @@ function renderGatepasses(){
  ).join("");
 }
 async function loadData(){
- const [bookings,passes]=await Promise.all([api("/api/bookings"),api("/api/gatepasses")]);
- if(!Array.isArray(bookings)||!Array.isArray(passes))throw new Error("The database returned an invalid response.");
+ const [bookings,passes,settings]=await Promise.all([
+  api("/api/bookings"),api("/api/gatepasses"),api("/api/settings/notifications")
+ ]);
+ if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("The database returned an invalid response.");
  rows=bookings;gatepasses=passes;
+ $("notificationRecipients").value=settings.recipients.join("\n");
+ $("notificationSettingsStatus").textContent=
+  `Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
  if(!rows.some(r=>r.id===cur))cur=rows.length?rows[0].id:null;
  renderAll();
 }
-async function save(r){
- const saved=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
+function acceptSaved(saved){
  const i=rows.findIndex(x=>x.id===saved.id);if(i<0)rows.unshift(saved);else rows[i]=saved;
  renderMetrics();renderList();if(cur===saved.id)renderPanel();
+}
+async function save(r){
+ const saved=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
+ acceptSaved(saved);
  return saved;
 }
 async function remove(id){
@@ -315,23 +330,14 @@ function push(r,event){
 function readerError(error){return error&&error.message?error.message:NOREADER}
 async function callReader(path,body){
  let response;
- try{response=await fetch(READER+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
+ try{response=await fetch("http://localhost:8765"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
  catch(e){throw new Error(NOREADER)}
  let result;
  try{result=await response.json()}catch(e){throw new Error("The local reader returned an invalid response.")}
  if(!response.ok)throw new Error(result.error||"Reader request failed");
  return result;
 }
-async function callReaderPdf(file){
- let response;
- try{response=await fetch(READER+"/gatepass",{method:"POST",headers:{"Content-Type":"application/pdf"},body:file})}
- catch(e){throw new Error(NOREADER)}
- let result;
- try{result=await response.json()}catch(e){throw new Error("The local PDF reader returned an invalid response.")}
- if(!response.ok)throw new Error(result.error||"Could not parse the Office Copy.");
- return result;
-}
-async function applyResult(r,result){
+async function applyResult(r,result,carrierRefresh=false){
  if(!result||!Array.isArray(result.events)||!result.events.length){
   const updated=await save({...r,msg:"Reader: "+((result&&result.error)||"No carrier events found.")});
   return updated;
@@ -339,7 +345,19 @@ async function applyResult(r,result){
  const events=result.events.map(event=>({status:String(event.status||""),location:String(event.location||""),time:String(event.time||""),src:"carrier page"})).filter(event=>event.status);
  if(!events.length)return save({...r,msg:"Reader returned no usable status."});
  const newest=events[0];
- return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]).filter(event=>event.src!=="carrier page"),...events.slice().reverse()],msg:""});
+ if(carrierRefresh){
+  const response=await api("/api/bookings/"+encodeURIComponent(r.id)+"/carrier-update",{
+   method:"POST",body:JSON.stringify({events,checked_at:result.checked_at||new Date().toLocaleString()})
+  });
+  const saved=response.booking;
+  const notification=response.notification||{};
+  saved.msg=notification.warning
+   ?"Status saved, but email alert failed: "+notification.warning
+   :(notification.sent?`Status saved; email alert sent to ${notification.sent} admin recipient(s).`:"");
+  acceptSaved(saved);
+  return saved;
+ }
+ return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]).filter(event=>!/^carrier page\b/i.test(event.src||"")),...events.slice().reverse()],msg:""});
 }
 async function parsePaste(r){
  const text=$("pt").value.trim(),message=$("msg"),button=$("pr");
@@ -353,7 +371,7 @@ async function lookup(r){
  const button=$("fetch"),message=$("msg");
  if(!r.tracking||!r.carrier){message.textContent="Enter a delivery number and delivery agent before tracking.";return}
  button.disabled=true;message.textContent="Reading the carrier page…";
- try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}))}
+ try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}),true)}
  catch(error){const current=$("msg");if(current)current.textContent=readerError(error)}
  finally{const current=$("fetch");if(current)current.disabled=false}
 }
@@ -392,16 +410,33 @@ $("add").onclick=async()=>{
  }catch(error){$("det").textContent=readerError(error)}
 };
 $("search").oninput=renderList;
+$("saveNotificationSettings").onclick=async()=>{
+ const button=$("saveNotificationSettings"),status=$("notificationSettingsStatus");
+ const recipients=$("notificationRecipients").value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+ button.disabled=true;status.textContent="Saving admin recipients…";
+ try{
+  const settings=await api("/api/settings/notifications",{
+   method:"PUT",body:JSON.stringify({recipients})
+  });
+  $("notificationRecipients").value=settings.recipients.join("\n");
+  status.textContent=`Saved ${settings.recipients.length} admin recipient(s). Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
+ }catch(error){status.textContent=error.message||"Could not save email settings."}
+ finally{button.disabled=false}
+};
 $("uploadGatepass").onclick=async()=>{
  const file=$("gatepassFile").files[0],status=$("gatepassStatus"),button=$("uploadGatepass");
  if(!file){status.textContent="Choose an Office Copy PDF first.";return}
  if(file.size>8*1024*1024){status.textContent="The PDF must be 8 MB or smaller.";return}
  if(file.type&&file.type!=="application/pdf"){status.textContent="Choose a PDF file.";return}
- button.disabled=true;status.textContent="Reading only the Office Copy…";
+ button.disabled=true;status.textContent="Uploading securely for Cloudflare Office Copy parsing…";
  try{
-  const gatepass=await callReaderPdf(file);
+  const response=await fetch("/api/gatepasses/pdf",{
+   method:"POST",headers:{"Content-Type":"application/pdf"},body:file,credentials:"same-origin"
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||"Could not parse the Office Copy.");
+  const gatepass=result.gatepass;
   if(gatepass.copy!=="office")throw new Error("The PDF did not contain a verified Office Copy.");
-  const result=await api("/api/gatepasses",{method:"POST",body:JSON.stringify(gatepass)});
   await loadData();
   const first=rows.find(r=>r.gatepassId===gatepass.gatepass_number);
   if(first){cur=first.id;renderList();renderPanel()}
@@ -421,13 +456,17 @@ $("exp").onclick=()=>{
 $("all").onclick=async()=>{
  const ready=rows.filter(r=>r.tracking&&r.carrier),io=$("io");
  if(!ready.length){io.textContent="No deliveries have both a delivery number and agent yet.";return}
- let updated=0,failed=0;
+ let updated=0,failed=0;const alertWarnings=[];
  for(let i=0;i<ready.length;i++){
   const record=ready[i];io.textContent=`Reading ${i+1} of ${ready.length}…`;
-  try{await applyResult(record,await callReader("/track",{booking:record.booking,tracking:record.tracking,carrier:record.carrier,link:linkFor(record)||""}));updated++}
+  try{
+   const saved=await applyResult(record,await callReader("/track",{booking:record.booking,tracking:record.tracking,carrier:record.carrier,link:linkFor(record)||""}),true);
+   if(saved.msg&&saved.msg.startsWith("Status saved, but email alert failed:"))alertWarnings.push(`${record.booking}: ${saved.msg}`);
+   updated++;
+  }
   catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===NOREADER)break}
  }
- if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}.`;
+ if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}${alertWarnings.length?"; email warning: "+alertWarnings[0]:""}`;
 };
 $("imp").onclick=()=>$("imf").click();
 $("imf").onchange=async event=>{

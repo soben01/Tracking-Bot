@@ -12,3 +12,6 @@ binding = "DB"
 database_name = "tracking-bot"
 database_id = "e2c91af2-4793-4603-b9e1-b549f5c56071"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["15 4 * * *"]

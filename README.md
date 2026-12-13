@@ -13,16 +13,19 @@ key or per-request AI charge is required.
    not a valid ID.
 3. From this repository, apply all database migrations with
    `npx wrangler d1 migrations apply tracking-bot --remote`. If prompted, run
-   `npx wrangler login` first. The migrations create booking, gate-pass, and
-   login-session storage. If using the D1 dashboard query editor, apply
+   `npx wrangler login` first. The migrations create booking, gate-pass,
+   login-session, and notification-settings storage. If using the D1 dashboard query editor, apply
    `migrations/0001_create_bookings.sql` and then
    `migrations/0002_create_gatepasses.sql` and
-   `migrations/0003_create_auth.sql`.
+   `migrations/0003_create_auth.sql` and
+   `migrations/0004_create_app_settings.sql`.
 4. Configure the admin sign-in secret once with
    `npx wrangler secret put ADMIN_PASSCODE`. Use a unique passphrase of at least
    16 characters; the short code `4565` is not accepted. Wrangler prompts for
    the value, which is not stored in the repository.
-5. Deploy the site and Worker: `npx wrangler deploy`.
+5. Install Node.js/npm if needed, then install the Worker dependencies with
+   `npm install`.
+6. Deploy the site and Worker: `npx wrangler deploy`.
 
 The browser no longer needs the D1 access code. Successful sign-in creates a
 secure, HttpOnly browser session that lasts up to 30 days or until logout. Login
@@ -65,14 +68,61 @@ cannot verify events.
 carrier lookup. **Update all with AI** rechecks assigned deliveries on demand;
 it is not background polling. Keep the local reader running for either action.
 
-## Import a gate pass
+The local Python reader remains responsible for carrier-page reads and AI
+extraction. The dashboard sends those results to the authenticated Worker.
+Carrier refreshes occur only when you initiate tracking (for example **Read
+carrier now**, **Save & Track with AI**, or **Update all with AI**).
 
-Choose **Import Gate Pass** on the dashboard and upload a searchable PDF. The
-local reader extracts only the clearly labelled **Office Copy**. When both
-copies are side by side, it crops to the left half and ignores the Forwarder
-Copy. It stores the parsed gate-pass details and manifest rows in D1, not the
-original PDF. Scanned/image-only PDFs are not supported.
+## Import a gate pass from any device
+
+Choose **Import Gate Pass** on any signed-in device, including a phone, and
+upload a searchable PDF no larger than 8 MB. Cloudflare parses the PDF directly;
+the browser does not send it to `localhost` and the local Python reader does
+not need to be running. Only a clearly labelled **Office Copy** is accepted.
+When both copies are side by side, only the left-hand Office Copy contributes
+text and the Forwarder Copy is ignored. Scanned/image-only PDFs, ambiguous copy
+layouts, PDFs over 10 pages, and manifests over 100 rows are rejected. Gate-pass
+number, manifest parcel count, and summary totals are validated before import.
+Only extracted structured gate-pass and manifest fields are saved to D1; the
+original PDF is not stored.
 
 Manifest entries appear as pending deliveries. Add each carrier delivery
 number and delivery agent in the shipment panel; saving an assignment starts
 the AI lookup and records verified events in D1.
+
+## Admin email notifications
+
+Email is sent only to admin-configured addresses. After applying migration
+`0004_create_app_settings.sql`, sign in and use **Email notifications** in the
+dashboard to save up to 10 admin recipients. These addresses are stored in D1
+and are never sent to shipment recipients or phone numbers. WhatsApp
+notifications are not enabled.
+
+Set up a Resend account and verify the sending domain/address with Resend.
+Configure the verified sender address as the Worker variable
+`RESEND_FROM_EMAIL` in the Cloudflare dashboard (**Workers & Pages → your
+Worker → Settings → Variables and Secrets**), and add the Resend API key as a
+secret:
+
+```powershell
+npx wrangler secret put RESEND_API_KEY
+```
+
+Do not put the API key or recipient addresses in source code or commit them.
+The dashboard reports whether the sender and API key are configured. If mail
+is requested without complete setup, or Resend rejects delivery, the Worker
+logs the failure and the dashboard displays a warning; the stored delivery
+update is retained.
+
+Each user-initiated carrier refresh that records **Delivered**, **Missed**,
+**RTO**, or **Exception** sends a status alert to the configured admin
+recipients, including when a refresh repeats the same status. Manual edits,
+pasted text, imported result files, and gate-pass imports do not trigger alerts.
+The Worker does not poll carriers in the background.
+
+The Worker sends a PDF snapshot every day at **10:00 Asia/Kathmandu**. Its
+Cloudflare cron is `15 4 * * *` (UTC); the attachment includes every delivery
+row and its latest stored status, timestamp, and location from D1. It is not a
+fresh carrier scan. Remaining setup: apply migrations, deploy, verify the
+Resend sender domain, set both Resend variables/secrets, and choose admin
+recipients in the dashboard.

@@ -1,7 +1,16 @@
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import * as pdfjsWorker from "pdfjs-dist/legacy/build/pdf.worker.mjs";
+
+globalThis.pdfjsWorker = pdfjsWorker;
+
 const SESSION_COOKIE = "tracking_session";
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
+const MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024;
+const MAX_GATEPASS_PAGES = 10;
+const MAX_GATEPASS_ITEMS = 100;
+const EMAIL_SETTINGS_KEY = "notification_recipients";
 
 const json = (body, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
@@ -134,6 +143,9 @@ function validGatepass(value) {
     typeof value.status === "string" && value.status.trim().length > 0 &&
     Array.isArray(value.manifest) &&
     value.manifest.length > 0 && value.manifest.length <= 100 &&
+    Number.isInteger(value.total_parcels) && value.total_parcels > 0 &&
+    Number.isFinite(value.total_weight_kg) && value.total_weight_kg >= 0 &&
+    value.manifest.reduce((sum, item) => sum + (Number.isInteger(item && item.parcels) ? item.parcels : 0), 0) === value.total_parcels &&
     value.manifest.every((item) =>
       item &&
       typeof item.reference === "string" && item.reference.trim().length > 0 &&
@@ -141,6 +153,549 @@ function validGatepass(value) {
       Number.isInteger(item.parcels) && item.parcels > 0 && item.parcels <= 100 &&
       Number.isFinite(item.weight_kg) && item.weight_kg >= 0
     );
+}
+
+const normalizeText = (value) => String(value || "").replace(/\s+/g, " ").trim();
+
+function textLines(items) {
+  const sorted = items.filter((item) => item.str && item.str.trim()).map((item) => ({
+    text: item.str,
+    x: item.transform[4],
+    y: item.transform[5],
+  })).sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = [];
+  for (const item of sorted) {
+    let line = lines.find((candidate) => Math.abs(candidate.y - item.y) <= 2.5);
+    if (!line) {
+      line = { y: item.y, items: [] };
+      lines.push(line);
+    }
+    line.items.push(item);
+  }
+  return lines.sort((a, b) => b.y - a.y).map((line) => {
+    line.items.sort((a, b) => a.x - b.x);
+    return {
+      text: normalizeText(line.items.map((item) => item.text).join(" ")),
+      items: line.items,
+    };
+  });
+}
+
+function copyLabelCount(lines, copy) {
+  const pattern = copy === "office" ? /\bOFFICE\s+COPY\b/gi : /\bFORWARDER\s+COPY\b/gi;
+  return lines.reduce((total, line) => total + ((line.text.match(pattern) || []).length), 0);
+}
+
+function officeCopyText(lines, pageWidth) {
+  const wholeText = lines.map((line) => line.text).join("\n");
+  const officeCount = copyLabelCount(lines, "office");
+  const forwarderCount = copyLabelCount(lines, "forwarder");
+  if (!officeCount) return null;
+
+  if (forwarderCount) {
+    const half = pageWidth / 2;
+    const leftText = lines.map((line) => line.items
+      .filter((item) => item.x < half).map((item) => item.text).join(" ")).join("\n");
+    const rightText = lines.map((line) => line.items
+      .filter((item) => item.x >= half).map((item) => item.text).join(" ")).join("\n");
+    const leftOffice = (leftText.match(/\bOFFICE\s+COPY\b/gi) || []).length;
+    const leftForwarder = (leftText.match(/\bFORWARDER\s+COPY\b/gi) || []).length;
+    const rightOffice = (rightText.match(/\bOFFICE\s+COPY\b/gi) || []).length;
+    const rightForwarder = (rightText.match(/\bFORWARDER\s+COPY\b/gi) || []).length;
+    if (officeCount !== 1 || forwarderCount !== 1 ||
+        leftOffice !== 1 || rightForwarder !== 1 || leftForwarder || rightOffice) {
+      throw new Error("Could not isolate the left-hand Office Copy from the Forwarder Copy.");
+    }
+    return leftText;
+  }
+  if (officeCount !== 1) {
+    throw new Error("The PDF contains ambiguous Office Copy labels.");
+  }
+  return wholeText;
+}
+
+const GATEPASS_FIELD_BOUNDARY =
+  "(?:GATE\\s*PASS\\s*#|Issued\\s+Date|Status|Origin\\s+Hub|Vehicle\\s+No|" +
+  "Destination|Driver\\s+Name|Driver\\s+Phone|License\\s+No|Issued\\s+By|" +
+  "Total\\s+Bags|Total\\s+Parcels|Total\\s+Weight)\\s*:";
+
+function gatepassField(text, label) {
+  const pattern = new RegExp(
+    `${label}\\s*:\\s*(.*?)(?=\\s+${GATEPASS_FIELD_BOUNDARY}|\\s+MANIFESTED\\s+CONTENTS\\b|$)`,
+    "i",
+  );
+  return normalizeText(pattern.exec(text)?.[1]).replace(/^[ |]+|[ |]+$/g, "");
+}
+
+function gatepassManifest(text) {
+  const rowPattern = /^\s*(\d+)\s+([A-Za-z]+)\s+([A-Z0-9-]+)\s+(.+?)\s+(\d+)\s+(\d+(?:\.\d+)?)\s*$/i;
+  const rows = [];
+  let current = null;
+  let phoneFollows = false;
+  const finish = () => {
+    if (!current) return;
+    current.address = normalizeText(current._address.join(" ")).replace(/^[ |]+|[ |]+$/g, "");
+    delete current._address;
+    rows.push(current);
+  };
+  for (const line of text.split(/\r?\n/)) {
+    const match = rowPattern.exec(line);
+    if (match) {
+      finish();
+      current = {
+        row: Number(match[1]),
+        type: normalizeText(match[2]),
+        reference: normalizeText(match[3]),
+        receiver: normalizeText(match[4]),
+        parcels: Number(match[5]),
+        weight_kg: Number(match[6]),
+        address: "",
+        recipient_phone: "",
+        _address: [],
+      };
+      phoneFollows = false;
+      continue;
+    }
+    if (!current) continue;
+    const continuation = normalizeText(line).replace(/^[ |]+|[ |]+$/g, "");
+    if (!continuation) continue;
+    if (/^(PREPARED BY|DRIVER \/ CARRIER|EXIT SECURITY)/i.test(continuation)) {
+      finish();
+      current = null;
+      continue;
+    }
+    if (/^(?:[A-Z]\s*){1,10}$/i.test(continuation)) continue;
+    if (/\bTel\s*:/i.test(continuation)) {
+      const parts = continuation.split(/\bTel\s*:/i);
+      if (parts[0]) current._address.push(parts[0]);
+      current.recipient_phone = normalizeText(parts.slice(1).join(" Tel: "));
+      phoneFollows = !current.recipient_phone;
+      continue;
+    }
+    if (phoneFollows && /^[+()\d -]+$/.test(continuation)) {
+      current.recipient_phone = continuation;
+      phoneFollows = false;
+      continue;
+    }
+    phoneFollows = false;
+    current._address.push(continuation);
+  }
+  finish();
+  return rows;
+}
+
+function parseGatepassOfficeText(text) {
+  if (!/\bOFFICE\s+COPY\b/i.test(text) || /\bFORWARDER\s+COPY\b/i.test(text)) {
+    throw new Error("Only a clearly isolated Office Copy can be imported.");
+  }
+  const gatepassNumber = gatepassField(text, "GATE\\s*PASS\\s*#");
+  const issuedAt = gatepassField(text, "Issued\\s+Date");
+  const status = gatepassField(text, "Status");
+  const totalParcelsText = gatepassField(text, "Total\\s+Parcels");
+  const totalWeightText = gatepassField(text, "Total\\s+Weight");
+  const totalWeightMatch = /[\d,]+(?:\.\d+)?/.exec(totalWeightText);
+  const manifest = gatepassManifest(text);
+  if (!gatepassNumber || !issuedAt || !manifest.length) {
+    throw new Error("The Office Copy is missing a gate pass number, issued date, or manifest.");
+  }
+  if (!/^\d+$/.test(totalParcelsText)) {
+    throw new Error("The Office Copy has an invalid total parcel count.");
+  }
+  if (!totalWeightMatch) throw new Error("The Office Copy has an invalid total weight.");
+  if (manifest.length > MAX_GATEPASS_ITEMS) {
+    throw new Error(`Gate passes may contain at most ${MAX_GATEPASS_ITEMS} manifest rows.`);
+  }
+  const totalParcels = Number(totalParcelsText);
+  if (manifest.reduce((sum, item) => sum + item.parcels, 0) !== totalParcels) {
+    throw new Error("The Office Copy manifest parcel total does not match its summary.");
+  }
+  if (!/^[A-Z0-9-]{1,60}$/i.test(gatepassNumber)) {
+    throw new Error("The Office Copy has an invalid gate pass number.");
+  }
+  return {
+    copy: "office",
+    gatepass_number: gatepassNumber,
+    issued_at: issuedAt,
+    status: status || "CREATED",
+    origin_hub: gatepassField(text, "Origin\\s+Hub"),
+    destination: gatepassField(text, "Destination"),
+    vehicle_no: gatepassField(text, "Vehicle\\s+No"),
+    driver_name: gatepassField(text, "Driver\\s+Name"),
+    driver_phone: gatepassField(text, "Driver\\s+Phone"),
+    license_no: gatepassField(text, "License\\s+No"),
+    issued_by: gatepassField(text, "Issued\\s+By"),
+    total_bags: Number(gatepassField(text, "Total\\s+Bags") || 0),
+    total_parcels: totalParcels,
+    total_weight_kg: Number(totalWeightMatch[0].replace(/,/g, "")),
+    manifest,
+  };
+}
+
+async function parseGatepassPdf(bytes) {
+  if (!bytes.length || bytes[0] !== 0x25 || bytes[1] !== 0x50 ||
+      bytes[2] !== 0x44 || bytes[3] !== 0x46) {
+    throw new Error("Select a valid PDF gate pass.");
+  }
+  if (bytes.length > MAX_GATEPASS_PDF_BYTES) throw new Error("The PDF must be 8 MB or smaller.");
+  const loadingTask = getDocument({
+    data: bytes,
+    disableFontFace: true,
+    isEvalSupported: false,
+    useSystemFonts: true,
+  });
+  let pdf;
+  try {
+    pdf = await loadingTask.promise;
+    if (!pdf.numPages) throw new Error("The PDF has no pages.");
+    if (pdf.numPages > MAX_GATEPASS_PAGES) {
+      throw new Error(`Gate passes may contain at most ${MAX_GATEPASS_PAGES} pages.`);
+    }
+    const officePages = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const lines = textLines(content.items);
+      const text = officeCopyText(lines, page.view[2] - page.view[0]);
+      if (text) officePages.push(text);
+    }
+    if (!officePages.length) {
+      throw new Error("No clearly labelled searchable Office Copy was found; Forwarder Copy pages are ignored.");
+    }
+    return parseGatepassOfficeText(officePages.join("\n"));
+  } finally {
+    if (pdf) await pdf.destroy();
+    else await loadingTask.destroy();
+  }
+}
+
+function notificationClass(status) {
+  const value = String(status || "").trim();
+  if (/\brto\b|return to sender|returned to sender|return to origin|returning to sender/i.test(value)) {
+    return "RTO";
+  }
+  if (/\bmissed\b|attempted delivery|delivery attempt|failed delivery|recipient unavailable|delivery unsuccessful/i.test(value)) {
+    return "Missed";
+  }
+  if (/\bdelivered\b|delivery complete|proof of delivery/i.test(value)) return "Delivered";
+  if (/exception|damaged|lost|address problem|held|failed/i.test(value)) return "Exception";
+  return "";
+}
+
+function validRecipients(value) {
+  if (!Array.isArray(value) || value.length > 10) return null;
+  const recipients = [];
+  for (const candidate of value) {
+    if (typeof candidate !== "string") return null;
+    const email = candidate.trim();
+    if (!email || email.length > 254 ||
+        !/^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$/i.test(email)) {
+      return null;
+    }
+    if (!recipients.some((known) => known.toLowerCase() === email.toLowerCase())) recipients.push(email);
+  }
+  return recipients;
+}
+
+async function notificationRecipients(env) {
+  const setting = await env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
+    .bind(EMAIL_SETTINGS_KEY).first();
+  if (!setting) return [];
+  try {
+    const recipients = JSON.parse(setting.value);
+    return validRecipients(recipients) || [];
+  } catch {
+    return [];
+  }
+}
+
+function emailConfigurationIssue(env, recipients) {
+  if (!env.RESEND_API_KEY) return "Email is not configured: set the RESEND_API_KEY Worker secret.";
+  if (!env.RESEND_FROM_EMAIL) return "Email is not configured: set the RESEND_FROM_EMAIL Worker variable.";
+  if (!recipients.length) return "Email is not configured: add at least one admin recipient in dashboard settings.";
+  return "";
+}
+
+async function sendEmail(env, recipients, subject, text, attachments = []) {
+  const configurationIssue = emailConfigurationIssue(env, recipients);
+  if (configurationIssue) throw new Error(configurationIssue);
+  let sent = 0;
+  const errors = [];
+  for (const recipient of recipients) {
+    let response;
+    try {
+      response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: env.RESEND_FROM_EMAIL,
+          to: [recipient],
+          subject,
+          text,
+          ...(attachments.length ? { attachments } : {}),
+        }),
+      });
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Network error contacting Resend.");
+      continue;
+    }
+    if (response.ok) {
+      sent++;
+    } else {
+      const details = await response.text().catch(() => "");
+      errors.push(`Resend returned ${response.status}${details ? `: ${details.slice(0, 300)}` : "."}`);
+    }
+  }
+  if (errors.length) {
+    throw new Error(`${sent} of ${recipients.length} email(s) sent. ${errors.join(" ")}`);
+  }
+  return sent;
+}
+
+function pdfSafe(value) {
+  return String(value || "").normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, "?");
+}
+
+function wrapPdfLine(value, width = 95) {
+  const words = pdfSafe(value).split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > width && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function escapePdfText(value) {
+  return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+function makePdf(lines) {
+  const perPage = 48;
+  const pages = [];
+  for (let index = 0; index < lines.length; index += perPage) {
+    pages.push(lines.slice(index, index + perPage));
+  }
+  if (!pages.length) pages.push(["No delivery records are currently stored."]);
+  const objects = new Map();
+  objects.set(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  objects.set(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const pageIds = [];
+  pages.forEach((pageLines, pageIndex) => {
+    const pageId = 4 + pageIndex * 2;
+    const contentId = pageId + 1;
+    pageIds.push(`${pageId} 0 R`);
+    const commands = ["BT", "/F1 9 Tf", "50 760 Td", "(Tracking Bot - Daily Delivery Summary) Tj", "0 -16 Td"];
+    for (const line of pageLines) {
+      commands.push(`(${escapePdfText(line)}) Tj`, "0 -13 Td");
+    }
+    commands.push(`(Page ${pageIndex + 1} of ${pages.length}) Tj`, "ET");
+    const stream = commands.join("\n");
+    objects.set(pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`);
+    objects.set(contentId, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
+  objects.set(2, `<< /Type /Pages /Kids [${pageIds.join(" ")}] /Count ${pages.length} >>`);
+  const objectCount = Math.max(...objects.keys());
+  let document = "%PDF-1.4\n";
+  const offsets = [0];
+  for (let id = 1; id <= objectCount; id++) {
+    offsets[id] = document.length;
+    document += `${id} 0 obj\n${objects.get(id)}\nendobj\n`;
+  }
+  const xrefOffset = document.length;
+  document += `xref\n0 ${objectCount + 1}\n0000000000 65535 f \n`;
+  for (let id = 1; id <= objectCount; id++) {
+    document += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`;
+  }
+  document += `trailer\n<< /Size ${objectCount + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return new TextEncoder().encode(document);
+}
+
+function base64(bytes) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let encoded = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const a = bytes[index];
+    const hasB = index + 1 < bytes.length;
+    const hasC = index + 2 < bytes.length;
+    const b = hasB ? bytes[index + 1] : 0;
+    const c = hasC ? bytes[index + 2] : 0;
+    encoded += alphabet[a >> 2];
+    encoded += alphabet[((a & 3) << 4) | (b >> 4)];
+    encoded += hasB ? alphabet[((b & 15) << 2) | (c >> 6)] : "=";
+    encoded += hasC ? alphabet[c & 63] : "=";
+  }
+  return encoded;
+}
+
+async function readLimitedBody(request, limit) {
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks = [];
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > limit) {
+      await reader.cancel();
+      throw new RangeError(`The PDF must be ${limit / (1024 * 1024)} MB or smaller.`);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+function kathmanduDate(date = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kathmandu",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function dailyReport(bookings, date) {
+  const lines = [`Report date: ${date}`, `Delivery records: ${bookings.length}`, ""];
+  for (const booking of bookings) {
+    const row = [
+      `Booking: ${booking.booking || "—"}`,
+      `Delivery #: ${booking.tracking || "Not assigned"}`,
+      `Status: ${booking.status || "Pending"}`,
+      `Updated: ${booking.time || "Not recorded"}`,
+      `Location: ${booking.location || "Not recorded"}`,
+    ].join(" | ");
+    lines.push(...wrapPdfLine(row), "");
+  }
+  return lines;
+}
+
+async function sendDailySummary(env) {
+  const recipients = await notificationRecipients(env);
+  const { results } = await env.DB.prepare("SELECT data FROM bookings ORDER BY created DESC").all();
+  const bookings = results.map((row) => JSON.parse(row.data));
+  const date = kathmanduDate();
+  const pdf = makePdf(dailyReport(bookings, date));
+  const count = await sendEmail(
+    env,
+    recipients,
+    `Tracking Bot daily delivery summary - ${date}`,
+    `Attached is the daily delivery summary generated at 10:00 Asia/Kathmandu. It includes ${bookings.length} delivery record(s) from the latest stored D1 state; no carrier scan was run.`,
+    [{ filename: `delivery-summary-${date}.pdf`, content: base64(pdf) }],
+  );
+  console.log(`Daily delivery summary sent to ${count} configured admin recipient(s).`);
+}
+
+async function sendStatusAlert(env, booking, status, location, time) {
+  const category = notificationClass(status);
+  if (!category) return { sent: 0 };
+  const recipients = await notificationRecipients(env);
+  const text = [
+    `Carrier refresh recorded ${category}.`,
+    `Booking: ${booking.booking || ""}`,
+    `Delivery number: ${booking.tracking || ""}`,
+    `Status: ${status}`,
+    `Location: ${location || "Not provided"}`,
+    `Time: ${time || "Not provided"}`,
+  ].join("\n");
+  const sent = await sendEmail(
+    env,
+    recipients,
+    `Delivery ${category}: ${booking.booking || booking.tracking}`,
+    text,
+  );
+  return { sent };
+}
+
+async function saveGatepass(env, input) {
+  if (!validGatepass(input)) {
+    throw new Error("Upload a valid Office Copy with a gate pass number and manifest.");
+  }
+  const now = Date.now();
+  const gatepass = {
+    copy: "office",
+    gatepass_number: input.gatepass_number.trim(),
+    issued_at: input.issued_at.trim(),
+    status: input.status.trim(),
+    origin_hub: typeof input.origin_hub === "string" ? input.origin_hub.trim() : "",
+    destination: typeof input.destination === "string" ? input.destination.trim() : "",
+    vehicle_no: typeof input.vehicle_no === "string" ? input.vehicle_no.trim() : "",
+    driver_name: typeof input.driver_name === "string" ? input.driver_name.trim() : "",
+    driver_phone: typeof input.driver_phone === "string" ? input.driver_phone.trim() : "",
+    license_no: typeof input.license_no === "string" ? input.license_no.trim() : "",
+    issued_by: typeof input.issued_by === "string" ? input.issued_by.trim() : "",
+    total_bags: Number.isInteger(input.total_bags) ? input.total_bags : 0,
+    total_parcels: input.total_parcels,
+    total_weight_kg: input.total_weight_kg,
+    manifest: input.manifest.map((item) => ({
+      row: Number.isInteger(item.row) ? item.row : 0,
+      type: typeof item.type === "string" ? item.type.trim() : "Courier",
+      reference: item.reference.trim(),
+      receiver: item.receiver.trim(),
+      address: typeof item.address === "string" ? item.address.trim() : "",
+      recipient_phone: typeof item.recipient_phone === "string" ? item.recipient_phone.trim() : "",
+      parcels: item.parcels,
+      weight_kg: item.weight_kg,
+    })),
+  };
+  const gatepassData = JSON.stringify(gatepass);
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO gatepasses (id, gatepass_number, status, issued_at, created, updated, data)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         status = excluded.status,
+         issued_at = excluded.issued_at,
+         updated = excluded.updated,
+         data = excluded.data`,
+    ).bind(
+      gatepass.gatepass_number,
+      gatepass.gatepass_number,
+      gatepass.status,
+      gatepass.issued_at,
+      now,
+      now,
+      gatepassData,
+    ),
+  ];
+  for (const item of gatepass.manifest) {
+    const booking = gatepassBooking(gatepass, item, now);
+    const data = JSON.stringify(booking);
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO bookings (id, booking, tracking, carrier, created, updated, data)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO NOTHING`,
+      ).bind(
+        booking.id,
+        booking.booking,
+        booking.tracking,
+        booking.carrier,
+        now,
+        now,
+        data,
+      ),
+    );
+  }
+  await env.DB.batch(statements);
+  return { gatepass, imported: gatepass.manifest.length };
 }
 
 function gatepassBooking(gatepass, item, now) {
@@ -204,6 +759,31 @@ export default {
         return json({ error: "Sign in to access the dashboard." }, 401);
       }
 
+      if (url.pathname === "/api/settings/notifications") {
+        if (request.method === "GET") {
+          return json({
+            recipients: await notificationRecipients(env),
+            senderConfigured: Boolean(env.RESEND_FROM_EMAIL),
+            providerKeyConfigured: Boolean(env.RESEND_API_KEY),
+          });
+        }
+        if (request.method !== "PUT") return json({ error: "Method not allowed." }, 405);
+        const input = await request.json().catch(() => null);
+        const recipients = input && validRecipients(input.recipients);
+        if (!recipients) {
+          return json({ error: "Enter up to 10 valid admin email addresses." }, 400);
+        }
+        await env.DB.prepare(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        ).bind(EMAIL_SETTINGS_KEY, JSON.stringify(recipients), Date.now()).run();
+        return json({
+          recipients,
+          senderConfigured: Boolean(env.RESEND_FROM_EMAIL),
+          providerKeyConfigured: Boolean(env.RESEND_API_KEY),
+        });
+      }
+
       if (url.pathname === "/api/bookings" && request.method === "GET") {
         const { results } = await env.DB.prepare(
           "SELECT data FROM bookings ORDER BY created DESC",
@@ -239,6 +819,31 @@ export default {
         return json(JSON.parse(data));
       }
 
+      if (url.pathname === "/api/gatepasses/pdf" && request.method === "POST") {
+        const declaredLength = Number(request.headers.get("content-length") || 0);
+        if (declaredLength > MAX_GATEPASS_PDF_BYTES) {
+          return json({ error: "The PDF must be 8 MB or smaller." }, 413);
+        }
+        if (!/^application\/pdf(?:;|$)/i.test(request.headers.get("content-type") || "")) {
+          return json({ error: "Upload a PDF file." }, 415);
+        }
+        let bytes;
+        try {
+          bytes = await readLimitedBody(request, MAX_GATEPASS_PDF_BYTES);
+        } catch (error) {
+          if (error instanceof RangeError) return json({ error: error.message }, 413);
+          throw error;
+        }
+        let gatepass;
+        try {
+          gatepass = await parseGatepassPdf(bytes);
+        } catch (error) {
+          console.warn("Gate-pass PDF was rejected:", error instanceof Error ? error.message : "PDF parse error");
+          return json({ error: error instanceof Error ? error.message : "Could not parse the Office Copy." }, 400);
+        }
+        return json(await saveGatepass(env, gatepass), 201);
+      }
+
       if (url.pathname === "/api/gatepasses" && request.method === "GET") {
         const { results } = await env.DB.prepare(
           "SELECT data FROM gatepasses ORDER BY issued_at DESC",
@@ -251,77 +856,64 @@ export default {
         if (!validGatepass(input)) {
           return json({ error: "Upload a valid Office Copy with a gate pass number and manifest." }, 400);
         }
+        return json(await saveGatepass(env, input), 201);
+      }
 
-        const now = Date.now();
-        const gatepass = {
-          copy: "office",
-          gatepass_number: input.gatepass_number.trim(),
-          issued_at: input.issued_at.trim(),
-          status: input.status.trim(),
-          origin_hub: typeof input.origin_hub === "string" ? input.origin_hub.trim() : "",
-          destination: typeof input.destination === "string" ? input.destination.trim() : "",
-          vehicle_no: typeof input.vehicle_no === "string" ? input.vehicle_no.trim() : "",
-          driver_name: typeof input.driver_name === "string" ? input.driver_name.trim() : "",
-          driver_phone: typeof input.driver_phone === "string" ? input.driver_phone.trim() : "",
-          license_no: typeof input.license_no === "string" ? input.license_no.trim() : "",
-          issued_by: typeof input.issued_by === "string" ? input.issued_by.trim() : "",
-          total_bags: Number.isInteger(input.total_bags) ? input.total_bags : 0,
-          total_parcels: Number.isInteger(input.total_parcels) ? input.total_parcels : 0,
-          total_weight_kg: Number.isFinite(input.total_weight_kg) ? input.total_weight_kg : 0,
-          manifest: input.manifest.map((item) => ({
-            row: Number.isInteger(item.row) ? item.row : 0,
-            type: typeof item.type === "string" ? item.type.trim() : "Courier",
-            reference: item.reference.trim(),
-            receiver: item.receiver.trim(),
-            address: typeof item.address === "string" ? item.address.trim() : "",
-            recipient_phone: typeof item.recipient_phone === "string" ? item.recipient_phone.trim() : "",
-            parcels: item.parcels,
-            weight_kg: item.weight_kg,
-          })),
-        };
-        const gatepassData = JSON.stringify(gatepass);
-        const statements = [
-          env.DB.prepare(
-            `INSERT INTO gatepasses (id, gatepass_number, status, issued_at, created, updated, data)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET
-               status = excluded.status,
-               issued_at = excluded.issued_at,
-               updated = excluded.updated,
-               data = excluded.data`,
-          ).bind(
-            gatepass.gatepass_number,
-            gatepass.gatepass_number,
-            gatepass.status,
-            gatepass.issued_at,
-            now,
-            now,
-            gatepassData,
-          ),
-        ];
-
-        for (const item of gatepass.manifest) {
-          const booking = gatepassBooking(gatepass, item, now);
-          const data = JSON.stringify(booking);
-          statements.push(
-            env.DB.prepare(
-              `INSERT INTO bookings (id, booking, tracking, carrier, created, updated, data)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(id) DO NOTHING`,
-            ).bind(
-              booking.id,
-              booking.booking,
-              booking.tracking,
-              booking.carrier,
-              now,
-              now,
-              data,
-            ),
-          );
+      const carrierUpdateMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)\/carrier-update$/);
+      if (carrierUpdateMatch && request.method === "POST") {
+        const id = decodeURIComponent(carrierUpdateMatch[1]);
+        const input = await request.json().catch(() => null);
+        if (!input || !Array.isArray(input.events) || !input.events.length || input.events.length > 100 ||
+            input.events.some((event) =>
+              !event || typeof event.status !== "string" || !event.status.trim() ||
+              event.status.length > 500 ||
+              (event.location != null && (typeof event.location !== "string" || event.location.length > 500)) ||
+              (event.time != null && (typeof event.time !== "string" || event.time.length > 200))
+            )) {
+          return json({ error: "The carrier refresh did not contain valid status events." }, 400);
         }
-
-        await env.DB.batch(statements);
-        return json({ gatepass, imported: gatepass.manifest.length }, 201);
+        const row = await env.DB.prepare("SELECT data FROM bookings WHERE id = ?").bind(id).first();
+        if (!row) return json({ error: "Delivery not found." }, 404);
+        const booking = JSON.parse(row.data);
+        const events = input.events.map((event) => ({
+          status: event.status.trim(),
+          location: typeof event.location === "string" ? event.location.trim() : "",
+          time: typeof event.time === "string" ? event.time.trim() : "",
+          src: "carrier page",
+        }));
+        const newest = events[0];
+        const checkedAt = typeof input.checked_at === "string" && input.checked_at.length <= 100
+          ? input.checked_at
+          : new Date().toISOString();
+        const updated = {
+          ...booking,
+          status: newest.status,
+          location: newest.location,
+          time: newest.time,
+          src: `carrier page, read ${checkedAt}`,
+          history: [
+            ...(Array.isArray(booking.history) ? booking.history : [])
+              .filter((event) => !/^carrier page\b/i.test(String(event.src || ""))),
+            ...events.slice().reverse(),
+          ],
+          msg: "",
+          updated: Date.now(),
+        };
+        const data = JSON.stringify(updated);
+        await env.DB.prepare(
+          "UPDATE bookings SET updated = ?, data = ? WHERE id = ?",
+        ).bind(updated.updated, data, id).run();
+        let notification = { sent: 0 };
+        try {
+          notification = await sendStatusAlert(
+            env, updated, newest.status, newest.location, newest.time,
+          );
+        } catch (error) {
+          const warning = error instanceof Error ? error.message : "Email provider request failed.";
+          console.error("Carrier status alert delivery failed:", warning);
+          notification = { sent: 0, warning };
+        }
+        return json({ booking: updated, notification });
       }
 
       const deleteMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)$/);
@@ -337,4 +929,13 @@ export default {
       return json({ error: "The database request failed." }, 500);
     }
   },
+
+  async scheduled(controller, env, ctx) {
+    if (controller.cron !== "15 4 * * *") return;
+    ctx.waitUntil(sendDailySummary(env).catch((error) => {
+      console.error("Scheduled daily summary failed:", error instanceof Error ? error.message : error);
+    }));
+  },
 };
+
+export { emailConfigurationIssue, makePdf, notificationClass, parseGatepassPdf };
