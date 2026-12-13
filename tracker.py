@@ -1,6 +1,9 @@
-"""Read carrier tracking pages with a local Ollama model."""
-import csv, json, os, sys, datetime
+"""Read carrier tracking pages and Office Copy gate passes locally."""
+import csv, datetime, io, json, os, re, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import pdfplumber
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdfparser import PDFSyntaxError
 from playwright.sync_api import sync_playwright
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -8,6 +11,9 @@ from urllib.request import Request, urlopen
 MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
 ALLOWED_ORIGIN = os.environ.get("TRACKER_ORIGIN", "https://tracking.sobinupreti.com.np")
+MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024
+MAX_GATEPASS_PAGES = 10
+MAX_GATEPASS_ITEMS = 100
 URLS = {
  "dpduk":"https://www.dpd.co.uk/apps/tracking/?reference={t}",
  "fedex":"https://www.fedex.com/fedextrack/?trknbr={t}",
@@ -88,6 +94,152 @@ def read_text(body):
         res["error"] = f"{type(e).__name__}: {str(e)[:150]}"
     return res
 
+def _clean(value):
+    return " ".join(str(value or "").split()).strip(" |")
+
+_FIELD_BOUNDARY = (
+    r"(?:GATE\s*PASS\s*#|Issued\s+Date|Status|Origin\s+Hub|Vehicle\s+No|"
+    r"Destination|Driver\s+Name|Driver\s+Phone|License\s+No|Issued\s+By|"
+    r"Total\s+Bags|Total\s+Parcels|Total\s+Weight)\s*:"
+)
+
+def _field(text, label):
+    pattern = rf"{label}\s*:\s*(.*?)(?=\s+{_FIELD_BOUNDARY}|\s+MANIFESTED\s+CONTENTS\b|$)"
+    match = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
+    return _clean(match.group(1)) if match else ""
+
+def _manifest_from_text(text):
+    row_pattern = re.compile(
+        r"^\s*(\d+)\s+([A-Za-z]+)\s+([A-Z0-9-]+)\s+(.+?)\s+"
+        r"(\d+)\s+(\d+(?:\.\d+)?)\s*$",
+        re.IGNORECASE,
+    )
+    rows = []
+    current = None
+    phone_follows = False
+
+    def finish_row():
+        if current:
+            current["address"] = _clean(" ".join(current.pop("_address")))
+            rows.append(current.copy())
+
+    for line in text.splitlines():
+        match = row_pattern.match(line)
+        if match:
+            finish_row()
+            current = {
+                "row": int(match.group(1)),
+                "type": _clean(match.group(2)),
+                "reference": _clean(match.group(3)),
+                "receiver": _clean(match.group(4)),
+                "parcels": int(match.group(5)),
+                "weight_kg": float(match.group(6)),
+                "address": "",
+                "recipient_phone": "",
+                "_address": [],
+            }
+            phone_follows = False
+            continue
+        if not current:
+            continue
+
+        continuation = _clean(line)
+        if not continuation:
+            continue
+        if continuation.upper().startswith(("PREPARED BY", "DRIVER / CARRIER", "EXIT SECURITY")):
+            finish_row()
+            current = None
+            continue
+        if re.fullmatch(r"(?:[A-Z]\s*){1,10}", continuation, re.IGNORECASE):
+            continue
+        if re.search(r"\bTel\s*:", continuation, re.IGNORECASE):
+            address, phone = re.split(r"\bTel\s*:", continuation, maxsplit=1, flags=re.IGNORECASE)
+            if address:
+                current["_address"].append(address)
+            current["recipient_phone"] = _clean(phone)
+            phone_follows = not current["recipient_phone"]
+            continue
+        if phone_follows and re.fullmatch(r"[+()\d -]+", continuation):
+            current["recipient_phone"] = continuation
+            phone_follows = False
+            continue
+        phone_follows = False
+        current["_address"].append(continuation)
+
+    finish_row()
+    return rows
+
+def parse_gatepass_pdf(pdf_bytes):
+    if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
+        raise ValueError("Select a valid PDF gate pass.")
+    if len(pdf_bytes) > MAX_GATEPASS_PDF_BYTES:
+        raise ValueError("The PDF must be 8 MB or smaller.")
+
+    office_pages = []
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        if not pdf.pages:
+            raise ValueError("The PDF has no pages.")
+        if len(pdf.pages) > MAX_GATEPASS_PAGES:
+            raise ValueError(f"Gate passes may contain at most {MAX_GATEPASS_PAGES} pages.")
+
+        for page in pdf.pages:
+            full_text = page.extract_text(x_tolerance=2, y_tolerance=3) or ""
+            upper_text = full_text.upper()
+            if "OFFICE COPY" in upper_text and "FORWARDER COPY" in upper_text:
+                office_text = page.crop(
+                    (0, 0, page.width / 2, page.height)
+                ).extract_text(x_tolerance=2, y_tolerance=3) or ""
+                if "OFFICE COPY" not in office_text.upper() or "FORWARDER COPY" in office_text.upper():
+                    raise ValueError("Could not isolate the Office Copy on the left side of the PDF.")
+                office_pages.append(office_text)
+            elif "OFFICE COPY" in upper_text:
+                office_pages.append(full_text)
+
+    if not office_pages:
+        raise ValueError("No clearly labelled Office Copy was found; Forwarder Copy pages are ignored.")
+
+    return parse_gatepass_text("\n".join(office_pages))
+
+def parse_gatepass_text(text):
+    if "OFFICE COPY" not in text.upper() or "FORWARDER COPY" in text.upper():
+        raise ValueError("Only a clearly isolated Office Copy can be imported.")
+    gatepass_number = _field(text, r"GATE\s*PASS\s*#")
+    issued_at = _field(text, r"Issued\s+Date")
+    status = _field(text, r"Status")
+    total_parcels = _field(text, r"Total\s+Parcels")
+    total_weight = _field(text, r"Total\s+Weight")
+    weight_match = re.search(r"[\d,]+(?:\.\d+)?", total_weight)
+    manifest = _manifest_from_text(text)
+
+    if not gatepass_number or not issued_at or not manifest:
+        raise ValueError("The Office Copy is missing a gate pass number, issued date, or manifest.")
+    if not total_parcels.isdigit():
+        raise ValueError("The Office Copy has an invalid total parcel count.")
+    if not weight_match:
+        raise ValueError("The Office Copy has an invalid total weight.")
+    if len(manifest) > MAX_GATEPASS_ITEMS:
+        raise ValueError(f"Gate passes may contain at most {MAX_GATEPASS_ITEMS} manifest rows.")
+    if sum(item["parcels"] for item in manifest) != int(total_parcels):
+        raise ValueError("The Office Copy manifest parcel total does not match its summary.")
+
+    return {
+        "copy": "office",
+        "gatepass_number": gatepass_number,
+        "issued_at": issued_at,
+        "status": status or "CREATED",
+        "origin_hub": _field(text, r"Origin\s+Hub"),
+        "destination": _field(text, r"Destination"),
+        "vehicle_no": _field(text, r"Vehicle\s+No"),
+        "driver_name": _field(text, r"Driver\s+Name"),
+        "driver_phone": _field(text, r"Driver\s+Phone"),
+        "license_no": _field(text, r"License\s+No"),
+        "issued_by": _field(text, r"Issued\s+By"),
+        "total_bags": int(_field(text, r"Total\s+Bags") or 0),
+        "total_parcels": int(total_parcels or 0),
+        "total_weight_kg": float(weight_match.group().replace(",", "")),
+        "manifest": manifest,
+    }
+
 def track_one(page, r):
     res = {"booking":r.get("booking",""),"tracking":r["tracking"],"carrier":r["carrier"],"checked_at":now()}
     url = r.get("link") or URLS.get(r["carrier"],"").format(t=r["tracking"])
@@ -139,6 +291,32 @@ def serve(port=8765):
                     self.send_response(403); self.send_header("Content-Type","application/json")
                     self.send_header("Content-Length",str(len(data))); self.end_headers()
                     self.wfile.write(data); return
+                if self.path == "/gatepass":
+                    try:
+                        length = int(self.headers.get("Content-Length", "0"))
+                    except ValueError:
+                        length = 0
+                    if self.headers.get_content_type() != "application/pdf":
+                        data = json.dumps({"error":"Upload a PDF Office Copy."}).encode()
+                        self.send_response(415); self.cors(); self.send_header("Content-Type","application/json")
+                        self.send_header("Content-Length",str(len(data))); self.end_headers()
+                        self.wfile.write(data); return
+                    if length <= 0 or length > MAX_GATEPASS_PDF_BYTES:
+                        data = json.dumps({"error":"The PDF must be between 1 byte and 8 MB."}).encode()
+                        self.send_response(413); self.cors(); self.send_header("Content-Type","application/json")
+                        self.send_header("Content-Length",str(len(data))); self.end_headers()
+                        self.wfile.write(data); return
+                    try:
+                        gatepass = parse_gatepass_pdf(self.rfile.read(length))
+                    except (ValueError, PDFPasswordIncorrect, PDFSyntaxError, OSError) as error:
+                        data = json.dumps({"error":str(error)}).encode()
+                        self.send_response(422); self.cors(); self.send_header("Content-Type","application/json")
+                        self.send_header("Content-Length",str(len(data))); self.end_headers()
+                        self.wfile.write(data); return
+                    data = json.dumps(gatepass, ensure_ascii=False).encode()
+                    self.send_response(200); self.cors()
+                    self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(data)))
+                    self.end_headers(); self.wfile.write(data); return
                 if self.path not in ("/read", "/track"):
                     data = json.dumps({"error":"Not found"}).encode()
                     self.send_response(404); self.cors(); self.send_header("Content-Type","application/json")

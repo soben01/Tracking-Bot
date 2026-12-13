@@ -2,66 +2,103 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Tracking Bridge</title>
-<meta name="claude:search" content="A shipment tracking bridge for logistics operations. Enter a booking number and a carrier tracking number, choose the delivery agent, and open the carrier’s own tracking page. Paste the carrier’s page text and the page reads the events exactly as written into a timeline. Clean dashboard with a booking list and status panel.">
+<title>Tracking Bridge - Shipment Dashboard</title>
+<meta name="claude:search" content="Shipment dashboard with D1-backed deliveries, Office Copy gate-pass imports, delivery-agent assignments, status filters, and on-demand AI-assisted carrier tracking.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#667085;--bd:#e3e6eb;--ac:#1d5fd1;--acx:#fff;--ok:#157f4b;--wn:#b25e09;--er:#b42318;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101319;--card:#181c24;--tx:#eceff4;--mut:#98a2b3;--bd:#2a303b;--ac:#6ea0ff;--acx:#0b1020;--ok:#4cc38a;--wn:#f0a24a;--er:#ff7b6e;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#101319;--card:#181c24;--tx:#eceff4;--mut:#98a2b3;--bd:#2a303b;--ac:#6ea0ff;--acx:#0b1020;--ok:#4cc38a;--wn:#f0a24a;--er:#ff7b6e;color-scheme:dark}
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
+:root{--bg:#f3f6fa;--card:#fff;--tx:#172230;--mut:#657487;--bd:#dfe6ee;--ac:#126a53;--acx:#fff;--ok:#167448;--wn:#996000;--er:#b42318;--shadow:0 5px 18px #1722300b;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111820;--card:#19232d;--tx:#eef4f7;--mut:#a4b2bf;--bd:#2d3a46;--ac:#56b69a;--acx:#10231e;--ok:#72d2a6;--wn:#f2bd61;--er:#ff8c82;--shadow:0 5px 18px #0003;color-scheme:dark}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.w{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:20px;margin:0 0 2px}.sub{color:var(--mut);margin:0 0 16px;font-size:13px}
-.g{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}
-@media(max-width:760px){.g{grid-template-columns:1fr}}
-.c{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
-label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
-input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.w{max-width:1380px;margin:0 auto;padding:26px 22px 48px}
+.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}
+h1{font-size:26px;letter-spacing:-.03em;margin:0 0 3px}.sub{color:var(--mut);margin:0;font-size:13px}
+h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
+.connect{display:flex;align-items:center;gap:8px;max-width:520px;width:100%}
+.connect input{min-width:0}
+.connection-status{font-size:12px;color:var(--mut);margin-top:5px}
+.metrics{display:grid;grid-template-columns:repeat(8,minmax(110px,1fr));gap:10px;margin:0 0 18px}
+.metric{min-height:82px;text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+.metric:hover,.metric.active{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
+.metric span{display:block;color:var(--mut);font-size:11px;margin-bottom:7px}.metric strong{font-size:23px}
+.layout{display:grid;grid-template-columns:minmax(320px,.84fr) minmax(0,1.5fr);gap:16px;align-items:start}
+.sidebar{display:grid;gap:14px}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:17px;box-shadow:var(--shadow);min-width:0}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px}
+label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin:11px 0 5px}
+input,select,textarea{width:100%;padding:10px 11px;border:1px solid var(--bd);border-radius:9px;background:var(--bg);color:var(--tx);font:inherit}
+input[type=file]{padding:9px}
 textarea{min-height:90px;resize:vertical}
-button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 12px}
-button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600}
+button{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:9px 12px;transition:border-color .15s,background .15s}
+button:hover{border-color:var(--ac)}
+button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:650}
 button:disabled{opacity:.6;cursor:wait}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.det{font-size:12px;color:var(--ok);margin-top:4px;min-height:16px}
-.item{padding:10px;border:1px solid var(--bd);border-radius:10px;margin-bottom:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center}
-.item.on{border-color:var(--ac)}
-.item b{display:block;word-break:break-all}.item small{color:var(--mut)}
-.tag{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);white-space:nowrap}
-.st-delivered{color:var(--ok)}.st-exception{color:var(--er)}.st-transit{color:var(--wn)}
-.big{font-size:22px;font-weight:700;margin:4px 0}
-.mut{color:var(--mut);font-size:13px}
-.tl{border-left:2px solid var(--bd);margin:12px 0 0 6px;padding-left:14px}
-.tl div{margin-bottom:12px;position:relative}
-.tl div::before{content:"";position:absolute;left:-20px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--ac)}
-.note{font-size:12px;color:var(--mut);margin-top:10px}
-hr{border:0;border-top:1px solid var(--bd);margin:14px 0}
+.row>*{flex:1}
+.det{font-size:12px;color:var(--mut);margin-top:5px;min-height:16px}
+.toolbar{display:flex;gap:8px;align-items:center;margin:10px 0}
+.toolbar input{flex:1;min-width:100px}
+.list{max-height:530px;overflow:auto}
+.item{padding:12px;border:1px solid var(--bd);border-radius:11px;margin-bottom:8px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.item:hover,.item.on{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 5%,var(--card))}
+.item b{display:block;word-break:break-word}.item small{display:block;color:var(--mut);font-size:11px;margin-top:3px}
+.tag{font-size:11px;padding:3px 9px;border-radius:99px;border:1px solid var(--bd);white-space:nowrap;font-weight:650}
+.status-delivered{color:var(--ok)}.status-exception,.status-rto,.status-missed{color:var(--er)}.status-transit,.status-out{color:var(--wn)}.status-pending{color:var(--mut)}
+.big{font-size:24px;font-weight:750;margin:4px 0}
+.mut{color:var(--mut);font-size:12px}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;margin:14px 0}
+.detail-grid div{min-width:0}.detail-grid strong{display:block;font-size:12px;overflow-wrap:anywhere}
+.tl{border-left:2px solid var(--bd);margin:14px 0 0 6px;padding-left:15px}
+.tl div{margin-bottom:13px;position:relative}
+.tl div::before{content:"";position:absolute;left:-21px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--ac)}
+.note{font-size:11px;color:var(--mut);margin-top:9px}
+.gatepass{padding:10px 0;border-top:1px solid var(--bd)}
+.gatepass:first-child{border-top:0}
+.empty{padding:20px 8px;text-align:center;color:var(--mut);font-size:13px}
+.ok{color:var(--ok)}.warn{color:var(--wn)}.error{color:var(--er)}
+hr{border:0;border-top:1px solid var(--bd);margin:16px 0}
 a{color:var(--ac)}
+@media(max-width:1050px){.metrics{grid-template-columns:repeat(4,minmax(110px,1fr))}}
+@media(max-width:760px){.w{padding:18px 12px 32px}.topbar{display:block}.connect{margin-top:14px}.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
 <div class="w">
-<h1>Tracking Bridge</h1>
-<p class="sub">Save bookings in the database, then read carrier tracking updates into one timeline.</p>
-<div class="c" style="margin-bottom:16px">
- <label for="apiToken">Database access code</label><input id="apiToken" type="password" autocomplete="current-password" placeholder="Enter your Cloudflare access code">
- <div class="row"><button class="p" id="connect">Connect database</button></div>
- <div class="mut" id="connectionStatus" style="margin-top:6px">Enter the access code configured for this app to load saved bookings.</div>
-</div>
-<div class="g">
- <div>
-  <div class="c">
-   <label>Booking number</label><input id="bk" placeholder="e.g. BK-2026-0142">
-   <label>Tracking number</label><input id="tn" placeholder="Paste the tracking number" autocomplete="off">
-   <label>Delivery agent</label><select id="ca"></select>
-   <div class="det" id="det"></div>
-   <div class="row"><button class="p" id="add">Save &amp; track</button></div>
-  </div>
-  <div style="height:12px"></div>
-  <div class="c"><div class="mut" style="margin-bottom:8px">Bookings</div><div id="list"></div><div class="row"><button id="exp">Export bookings (CSV)</button><button id="all">Update all</button><button id="imp">Import results (JSON)</button><input type="file" id="imf" accept=".json" hidden></div><div class="mut" id="io" style="margin-top:6px"></div></div>
+<header class="topbar">
+ <div><h1>Shipment dashboard</h1><p class="sub">Gate passes, delivery assignments, and carrier-verified tracking in one place.</p></div>
+ <div style="max-width:520px;width:100%">
+  <div class="connect"><input id="apiToken" type="password" autocomplete="current-password" aria-label="Database access code" placeholder="Database access code"><button class="p" id="connect">Connect</button></div>
+  <div class="connection-status" id="connectionStatus">Connect to the protected Cloudflare database.</div>
  </div>
- <div class="c" id="panel"></div>
+</header>
+<section class="metrics" id="metrics" aria-label="Delivery status summary"></section>
+<div class="layout">
+ <aside class="sidebar">
+  <section class="c">
+   <h2>New delivery</h2>
+   <label for="bk">AWB / booking number</label><input id="bk" placeholder="Enter the booking or AWB number">
+   <label for="tn">Delivery number / tracking number</label><input id="tn" placeholder="Enter the carrier tracking number" autocomplete="off">
+   <label for="ca">Delivery agent</label><select id="ca"></select>
+   <div class="det" id="det">Saving will start an AI carrier lookup when a number and agent are set.</div>
+   <div class="row"><button class="p" id="add">Save &amp; Track with AI</button></div>
+  </section>
+  <section class="c">
+   <h2>Import Gate Pass</h2>
+   <p class="mut">Upload the Office Copy PDF. For side-by-side copies, only the left-hand Office Copy is read; the Forwarder Copy is ignored.</p>
+   <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
+   <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
+   <div class="connection-status" id="gatepassStatus">Parsed gate pass and parcel data are stored in D1; the PDF file itself is not retained.</div>
+   <div id="gatepassList"></div>
+  </section>
+  <section class="c">
+   <div class="card-head"><h2>Deliveries</h2><span class="mut" id="deliveryCount"></span></div>
+   <div class="toolbar"><input id="search" type="search" placeholder="Search AWB, delivery number, receiver, or gate pass" aria-label="Search deliveries"></div>
+   <div class="list" id="list"></div>
+   <div class="row"><button id="all">Update all with AI</button><button id="exp">Export CSV</button><button id="imp">Import results</button><input type="file" id="imf" accept=".json" hidden></div>
+   <div class="connection-status" id="io"></div>
+  </section>
+ </aside>
+ <section class="c" id="panel"><div class="empty">Connect to the database to view deliveries.</div></section>
 </div>
 </div>
 <script>
@@ -107,8 +144,15 @@ function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
 $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det").textContent=d?"Detected: "+C(d).n:(v?"Pick the delivery agent (this number fits more than one)":"")});
 function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
-let rows=[],cur=null;
+let rows=[],gatepasses=[],cur=null,activeFilter="all";
 let apiToken=sessionStorage.getItem("trackingApiToken")||"";
+const READER="http://localhost:8765";
+const NOREADER="Reader not reachable. Start python tracker.py --serve on the PC using this dashboard.";
+const FILTERS=[
+ ["all","All deliveries"],["pending","Pending"],["transit","In transit"],
+ ["out","Out for delivery"],["delivered","Delivered"],["missed","Missed delivery"],
+ ["rto","RTO"],["exception","Exceptions"]
+];
 async function api(path,options){
  const headers=new Headers(options&&options.headers||{});
  headers.set("Authorization","Bearer "+apiToken);
@@ -120,146 +164,257 @@ async function api(path,options){
  }
  return response.status===204?null:response.json();
 }
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function bucket(r){
+ const s=String(r.status||"Pending").toLowerCase();
+ if(/\brto\b|return to sender|returned to sender|return to origin|returning to sender/.test(s))return"rto";
+ if(/missed delivery|attempted delivery|delivery attempt|failed delivery|recipient unavailable|delivery unsuccessful/.test(s))return"missed";
+ if(/out for delivery|will be with you today|with courier|out for dispatch/.test(s))return"out";
+ if(/\bdelivered\b|delivery complete|proof of delivery/.test(s))return"delivered";
+ if(/exception|damaged|lost|address problem|held|failed/.test(s))return"exception";
+ if(/transit|depot|sorting|on the way|dispatched|picked up|received by carrier|parcel received/.test(s))return"transit";
+ return"pending";
+}
+function carrierName(key){return key?C(key).n:"Not assigned"}
+function renderAll(){renderMetrics();renderList();renderPanel();renderGatepasses()}
+function renderMetrics(){
+ $("metrics").innerHTML=FILTERS.map(([key,label])=>{
+  const count=key==="all"?rows.length:rows.filter(r=>bucket(r)===key).length;
+  return `<button type="button" class="metric ${activeFilter===key?"active":""}" data-filter="${key}" aria-pressed="${activeFilter===key}"><span>${label}</span><strong>${count}</strong></button>`;
+ }).join("");
+ $("metrics").querySelectorAll("[data-filter]").forEach(button=>button.onclick=()=>{
+  activeFilter=button.dataset.filter;renderMetrics();renderList();
+ });
+}
+function renderList(){
+ const el=$("list"),query=$("search").value.trim().toLowerCase();
+ const filtered=rows.filter(r=>{
+  const matchesFilter=activeFilter==="all"||bucket(r)===activeFilter;
+  const searchable=[r.booking,r.tracking,r.receiver,r.gatepassId,r.status,carrierName(r.carrier)].join(" ").toLowerCase();
+  return matchesFilter&&searchable.includes(query);
+ }).sort((a,b)=>(b.updated||b.created||0)-(a.updated||a.created||0));
+ $("deliveryCount").textContent=`${filtered.length} shown`;
+ if(!filtered.length){el.innerHTML='<div class="empty">No deliveries match this view.</div>';return}
+ el.innerHTML=filtered.map(r=>{
+  const currentStatus=r.status||"Pending";
+  return `<button type="button" class="item ${r.id===cur?"on":""}" data-id="${esc(r.id)}">
+   <span><b>${esc(r.booking)}</b>${r.receiver?`<small>${esc(r.receiver)}</small>`:""}
+   <small>Delivery #: ${esc(r.tracking||"Not assigned")} · ${esc(carrierName(r.carrier))}${r.gatepassId?` · Gate Pass ${esc(r.gatepassId)}`:""}</small></span>
+   <span class="tag status-${bucket(r)}">${esc(currentStatus)}</span></button>`;
+ }).join("");
+ el.querySelectorAll("[data-id]").forEach(button=>button.onclick=()=>{
+  cur=button.dataset.id;renderList();renderPanel();
+ });
+}
+function renderGatepasses(){
+ const el=$("gatepassList");
+ if(!gatepasses.length){el.innerHTML="";return}
+ el.innerHTML='<hr><div class="mut"><strong>Imported Office Copies</strong></div>'+gatepasses.map(g=>
+  `<div class="gatepass"><strong>${esc(g.gatepass_number)}</strong> · ${esc(g.status)}
+   <div class="mut">${esc(g.origin_hub)} → ${esc(g.destination)}</div>
+   <div class="mut">${g.manifest.length} manifest rows · ${g.total_parcels} parcels · ${esc(g.issued_at)}</div></div>`
+ ).join("");
+}
+async function loadData(){
+ const [bookings,passes]=await Promise.all([api("/api/bookings"),api("/api/gatepasses")]);
+ if(!Array.isArray(bookings)||!Array.isArray(passes))throw new Error("The database returned an invalid response.");
+ rows=bookings;gatepasses=passes;
+ if(!rows.some(r=>r.id===cur))cur=rows.length?rows[0].id:null;
+ renderAll();
+}
 async function save(r){
- r=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
- const i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;renderList();if(cur===r.id)renderPanel();
+ const saved=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
+ const i=rows.findIndex(x=>x.id===saved.id);if(i<0)rows.unshift(saved);else rows[i]=saved;
+ renderMetrics();renderList();if(cur===saved.id)renderPanel();
+ return saved;
 }
 async function remove(id){
+ if(!confirm("Delete this delivery and its tracking history?"))return;
  await api("/api/bookings/"+encodeURIComponent(id),{method:"DELETE"});
- rows=rows.filter(x=>x.id!==id);if(cur===id)cur=null;renderList();renderPanel();
+ rows=rows.filter(x=>x.id!==id);if(cur===id)cur=rows.length?rows[0].id:null;renderAll();
 }
-function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function cls(s){s=(s||"").toLowerCase();return /deliver/.test(s)?"st-delivered":/exception|fail|return|held/.test(s)?"st-exception":"st-transit"}
-function renderList(){
- const el=$("list");
- if(!rows.length){el.innerHTML='<div class="mut">Nothing saved yet.</div>';return}
- el.innerHTML=rows.map(r=>`<div class="item ${r.id===cur?"on":""}" data-id="${esc(r.id)}"><div><b>${esc(r.booking)}</b><small>${esc(r.tracking)} · ${esc(C(r.carrier).n)}</small></div><span class="tag ${cls(r.status)}">${esc(r.status||"Not updated")}</span></div>`).join("");
- el.querySelectorAll(".item").forEach(n=>n.onclick=()=>{cur=n.dataset.id;renderList();renderPanel()});
+function carrierOptions(selected){
+ return '<option value="">Not assigned</option>'+Object.entries(CARRIERS).map(([key,value])=>
+  `<option value="${esc(key)}" ${key===selected?"selected":""}>${esc(value.n)}</option>`
+ ).join("")+'<option value="other" '+(selected==="other"?"selected":"")+'>Other (custom tracking link)</option>';
 }
 function renderPanel(){
  const r=rows.find(x=>x.id===cur),p=$("panel");
- if(!r){p.innerHTML='<div class="mut">Select or add a booking to see its latest status.</div>';return}
+ if(!r){p.innerHTML='<div class="empty">Select a delivery or add one to see its tracking details.</div>';return}
  const c=C(r.carrier),lk=linkFor(r),hist=(r.history||[]).slice().reverse();
- p.innerHTML=`<div class="mut">Booking ${esc(r.booking)} · ${esc(c.n)}</div>
- <div class="mut" style="word-break:break-all">${esc(r.tracking)}</div>
- <div class="big ${cls(r.status)}">${esc(r.status||"No update yet")}</div>
- <div class="mut">${esc(r.location||"")}${r.location&&r.time?" · ":""}${esc(r.time||"")}</div>
- ${r.src?`<div class="mut">Source: ${esc(r.src)}</div>`:""}
- <div class="row">${lk?`<a href="${esc(lk)}" target="_blank" rel="noopener"><button class="p">Open on ${esc(c.n)} ↗</button></a>`:""}<button id="fetch">Read carrier page with AI</button><button id="del">Delete</button></div>
- <div class="mut" id="msg" style="margin-top:8px">${esc(r.msg||"")}</div>
- ${(!c.u&&!r.link&&!c.manual)?`<label>No direct link on file for ${esc(c.n)}. Paste this shipment’s tracking link (use {t} where its tracking number goes):</label><input id="lk" placeholder="https://example.com/track?no={t}"><div class="row"><button id="lks">Save link</button></div>`:""}
- <hr>
- <label>Exact update from the carrier: open the carrier page, copy its tracking text, paste it here</label>
- <textarea id="pt" placeholder="Paste the tracking events as shown on ${esc(c.n)}’s page"></textarea>
- <div class="row"><button class="p" id="pr">Read update</button></div>
- <label>Or type one update yourself</label>
- <input id="ms" placeholder="Status, e.g. Out for delivery"><input id="ml" placeholder="Location (optional)" style="margin-top:6px">
- <div class="row"><button id="madd">Add to timeline</button></div>
- <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No timeline entries yet.</div>'}</div>
- <div class="note">Live reading uses the free local Ollama model through python tracker.py --serve. It copies events from the carrier page; blocked pages must be checked manually. Always confirm important shipments on the carrier link.</div>`;
- $("del").onclick=async()=>{try{await remove(r.id)}catch(e){$("connectionStatus").textContent=e.message||"Could not delete booking."}};
+ p.innerHTML=`<div class="card-head"><div><div class="mut">AWB / booking</div><h2>${esc(r.booking)}</h2></div><span class="tag status-${bucket(r)}">${esc(r.status||"Pending")}</span></div>
+  ${r.receiver?`<div class="mut">${esc(r.receiver)}</div>`:""}
+  <div class="detail-grid">
+   <div><span class="mut">Delivery number</span><strong>${esc(r.tracking||"Not assigned")}</strong></div>
+   <div><span class="mut">Delivery agent</span><strong>${esc(carrierName(r.carrier))}</strong></div>
+   ${r.gatepassId?`<div><span class="mut">Gate Pass</span><strong>${esc(r.gatepassId)}</strong></div>`:""}
+   ${r.parcelCount?`<div><span class="mut">Parcels / weight</span><strong>${esc(r.parcelCount)} · ${esc(r.weightKg)} kg</strong></div>`:""}
+   ${r.address?`<div style="grid-column:1/-1"><span class="mut">Receiver address</span><strong>${esc(r.address)}</strong></div>`:""}
+  </div>
+  <div class="big status-${bucket(r)}">${esc(r.status||"Pending")}</div>
+  <div class="mut">${esc(r.location||"")}${r.location&&r.time?" · ":""}${esc(r.time||"")}</div>
+  ${r.src?`<div class="mut">Source: ${esc(r.src)}</div>`:""}
+  <hr><h2>Delivery assignment</h2>
+  <label for="assignmentTracking">Delivery number / tracking number</label><input id="assignmentTracking" value="${esc(r.tracking||"")}" placeholder="Enter delivery number">
+  <label for="assignmentCarrier">Delivery agent</label><select id="assignmentCarrier">${carrierOptions(r.carrier)}</select>
+  <div class="row"><button class="p" id="saveAssignment">Save assignment &amp; Track with AI</button></div>
+  <div class="mut" id="msg" style="margin-top:8px">${esc(r.msg||"")}</div>
+  <div class="row">${lk?`<a href="${esc(lk)}" target="_blank" rel="noopener"><button type="button">Open on ${esc(c.n)} ↗</button></a>`:""}<button type="button" id="fetch">Read carrier now</button><button type="button" id="del">Delete</button></div>
+  ${(!c.u&&!r.link&&r.carrier)?`<label for="customLink">Custom tracking link (use {t} for the delivery number)</label><input id="customLink" placeholder="https://example.com/track?no={t}"><div class="row"><button type="button" id="saveLink">Save link</button></div>`:""}
+  <hr><label for="pt">Paste carrier tracking text</label><textarea id="pt" placeholder="Paste the carrier’s tracking events here"></textarea>
+  <div class="row"><button class="p" type="button" id="pr">Read pasted update</button></div>
+  <label for="ms">Manual status override (optional)</label><input id="ms" placeholder="For example: Missed delivery">
+  <label for="ml">Location (optional)</label><input id="ml" placeholder="Delivery depot or city">
+  <div class="row"><button type="button" id="madd">Save manual status</button></div>
+  <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No tracking events yet.</div>'}</div>
+  <div class="note">Carrier events are copied from the carrier page. Check the carrier link for important deliveries.</div>`;
+ $("del").onclick=async()=>{try{await remove(r.id)}catch(e){$("msg").textContent=e.message||"Could not delete delivery."}};
  $("fetch").onclick=()=>lookup(r);
+ $("saveAssignment").onclick=async()=>{
+  const tracking=$("assignmentTracking").value.trim().replace(/\s+/g,""),carrier=$("assignmentCarrier").value;
+  const changed=tracking!==r.tracking||carrier!==r.carrier;
+  const updated={...r,tracking,carrier,status:changed?"Pending":(r.status||"Pending"),location:changed?"":r.location,time:changed?"":r.time,src:changed?"":r.src,history:changed?[]:(r.history||[]),msg:""};
+  try{
+   const saved=await save(updated);
+   if(saved.tracking&&saved.carrier)await lookup(saved);
+   else $("msg").textContent="Assignment saved. Add both fields to start the AI lookup.";
+  }catch(e){$("msg").textContent=e.message||"Could not save assignment."}
+ };
  $("pr").onclick=()=>parsePaste(r);
- $("madd").onclick=async()=>{const s=$("ms").value.trim();if(!s)return;try{await push(r,{status:s,location:$("ml").value.trim(),time:new Date().toLocaleString(),src:"manual"})}catch(e){$("msg").textContent=e.message||"Could not save update."}};
- const ls=$("lks");if(ls)ls.onclick=async()=>{const v=$("lk").value.trim();if(/^https:\/\//.test(v)){try{await save({...r,link:v})}catch(e){$("msg").textContent=e.message||"Could not save link."}}else $("msg").textContent="Link must start with https://"};
+ $("madd").onclick=async()=>{
+  const status=$("ms").value.trim();if(!status)return;
+  try{await save({...r,status,location:$("ml").value.trim(),time:new Date().toLocaleString(),src:"manual",history:[...(r.history||[]),{status,location:$("ml").value.trim(),time:new Date().toLocaleString(),src:"manual"}],msg:""})}
+  catch(e){$("msg").textContent=e.message||"Could not save status."}
+ };
+ const linkButton=$("saveLink");
+ if(linkButton)linkButton.onclick=async()=>{
+  const value=$("customLink").value.trim();
+  if(!/^https:\/\//.test(value)){$("msg").textContent="The link must start with https://";return}
+  try{await save({...r,link:value})}catch(e){$("msg").textContent=e.message||"Could not save link."}
+ };
 }
-function push(r,h){return save({...r,status:h.status,location:h.location||"",time:h.time,src:h.src,history:[...(r.history||[]),h],msg:""})}
-const READER="http://localhost:8765";
-const NOREADER="Reader not reachable. On your PC, run python tracker.py --serve and allow this page to access localhost.";
+function push(r,event){
+ const history=[...(r.history||[]),event];
+ return save({...r,status:event.status,location:event.location||"",time:event.time,src:event.src,history,msg:""});
+}
+function readerError(error){return error&&error.message?error.message:NOREADER}
 async function callReader(path,body){
  let response;
  try{response=await fetch(READER+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
  catch(e){throw new Error(NOREADER)}
  let result;
- try{result=await response.json()}catch(e){throw new Error("The reader returned an invalid response.")}
+ try{result=await response.json()}catch(e){throw new Error("The local reader returned an invalid response.")}
  if(!response.ok)throw new Error(result.error||"Reader request failed");
  return result;
 }
+async function callReaderPdf(file){
+ let response;
+ try{response=await fetch(READER+"/gatepass",{method:"POST",headers:{"Content-Type":"application/pdf"},body:file})}
+ catch(e){throw new Error(NOREADER)}
+ let result;
+ try{result=await response.json()}catch(e){throw new Error("The local PDF reader returned an invalid response.")}
+ if(!response.ok)throw new Error(result.error||"Could not parse the Office Copy.");
+ return result;
+}
 async function applyResult(r,result){
- if(!result||!result.events||!result.events.length){
-  return save({...r,msg:"Reader: "+((result&&result.error)||"no events found")});
+ if(!result||!Array.isArray(result.events)||!result.events.length){
+  const updated=await save({...r,msg:"Reader: "+((result&&result.error)||"No carrier events found.")});
+  return updated;
  }
- const events=result.events.map(event=>({status:event.status||"",location:event.location||"",time:event.time||"",src:"carrier page"}));
+ const events=result.events.map(event=>({status:String(event.status||""),location:String(event.location||""),time:String(event.time||""),src:"carrier page"})).filter(event=>event.status);
+ if(!events.length)return save({...r,msg:"Reader returned no usable status."});
  const newest=events[0];
  return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]).filter(event=>event.src!=="carrier page"),...events.slice().reverse()],msg:""});
 }
 async function parsePaste(r){
- const txt=$("pt").value.trim(),m=$("msg"),b=$("pr");
- if(!txt){m.textContent="Paste the carrier’s tracking text first.";return}
- b.disabled=true;m.textContent="Reading…";
- try{
-  await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text:txt}));
- }catch(e){const mm=$("msg");if(mm)mm.textContent=e.message||NOREADER}
- const bb=$("pr");if(bb)bb.disabled=false;
+ const text=$("pt").value.trim(),message=$("msg"),button=$("pr");
+ if(!text){message.textContent="Paste tracking text first.";return}
+ button.disabled=true;message.textContent="Reading pasted update…";
+ try{await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text}))}
+ catch(error){const current=$("msg");if(current)current.textContent=readerError(error)}
+ finally{const current=$("pr");if(current)current.disabled=false}
 }
 async function lookup(r){
- const b=$("fetch"),m=$("msg");b.disabled=true;m.textContent="Reading the carrier page…";
- try{
-  await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}));
- }catch(e){const mm=$("msg");if(mm)mm.textContent=e.message||NOREADER}
- const bb=$("fetch");if(bb)bb.disabled=false;
+ const button=$("fetch"),message=$("msg");
+ if(!r.tracking||!r.carrier){message.textContent="Enter a delivery number and delivery agent before tracking.";return}
+ button.disabled=true;message.textContent="Reading the carrier page…";
+ try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}))}
+ catch(error){const current=$("msg");if(current)current.textContent=readerError(error)}
+ finally{const current=$("fetch");if(current)current.disabled=false}
 }
 $("connect").onclick=async()=>{
  const status=$("connectionStatus"),token=$("apiToken").value.trim();
  if(!token){status.textContent="Enter the database access code first.";return}
- apiToken=token;sessionStorage.setItem("trackingApiToken",token);
- status.textContent="Connecting…";
- try{
-  rows=await api("/api/bookings");
-  status.textContent="Connected. Bookings are saved in the Cloudflare database.";
-  renderList();renderPanel();
- }catch(e){
-  apiToken="";sessionStorage.removeItem("trackingApiToken");
-  status.textContent=e.message||"Could not connect.";
- }
+ apiToken=token;sessionStorage.setItem("trackingApiToken",token);status.textContent="Connecting…";
+ try{await loadData();status.textContent="Connected. Deliveries and gate passes are stored in Cloudflare D1."}
+ catch(error){apiToken="";sessionStorage.removeItem("trackingApiToken");status.textContent=readerError(error)}
 };
 $("add").onclick=async()=>{
- const booking=$("bk").value.trim(),tracking=$("tn").value.trim().replace(/\s+/g,"");
- if(!booking||!tracking){$("det").textContent="Enter both a booking number and a tracking number";return}
- const carrier=sel.value||detect(tracking);
- if(!carrier){$("det").textContent="Pick the delivery agent first";return}
- const id=(booking+"_"+tracking).replace(/[^\w-]/g,"").slice(0,120);
- const old=rows.find(x=>x.id===id);
+ const booking=$("bk").value.trim(),tracking=$("tn").value.trim().replace(/\s+/g,""),carrier=sel.value||detect(tracking);
+ if(!booking||!tracking){$("det").textContent="Enter both an AWB / booking number and delivery number.";return}
+ if(!carrier){$("det").textContent="Choose the delivery agent for this number.";return}
+ const id=(booking+"_"+tracking).replace(/[^\w-]/g,"").slice(0,120),old=rows.find(x=>x.id===id);
+ const record=old?{...old,booking,tracking,carrier}:{id,booking,tracking,carrier,status:"Pending",location:"",time:"",history:[],created:Date.now()};
  try{
-  await save(old||{id,booking,tracking,carrier,status:"",location:"",time:"",history:[],created:Date.now()});
-  cur=id;$("bk").value="";$("tn").value="";$("det").textContent="";sel.value="";
-  renderList();renderPanel();
- }catch(e){$("det").textContent=e.message||"Could not save this booking."}
+  await save(record);cur=id;$("bk").value="";$("tn").value="";$("det").textContent="Saved. Starting AI lookup…";sel.value="";
+  renderList();renderPanel();await lookup(record);
+ }catch(error){$("det").textContent=readerError(error)}
 };
-const q=s=>'"'+String(s||"").replace(/"/g,'""')+'"';
-$("exp").onclick=async()=>{
- const io=$("io");
- const L=["booking,tracking,carrier,link"].concat(rows.map(r=>[r.booking,r.tracking,r.carrier,linkFor(r)].map(q).join(",")));
- const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([L.join("\n")],{type:"text/csv"}));a.download="bookings.csv";a.click();
- io.textContent="Downloaded bookings.csv.";
+$("search").oninput=renderList;
+$("uploadGatepass").onclick=async()=>{
+ const file=$("gatepassFile").files[0],status=$("gatepassStatus"),button=$("uploadGatepass");
+ if(!file){status.textContent="Choose an Office Copy PDF first.";return}
+ if(file.size>8*1024*1024){status.textContent="The PDF must be 8 MB or smaller.";return}
+ if(file.type&&file.type!=="application/pdf"){status.textContent="Choose a PDF file.";return}
+ button.disabled=true;status.textContent="Reading only the Office Copy…";
+ try{
+  const gatepass=await callReaderPdf(file);
+  if(gatepass.copy!=="office")throw new Error("The PDF did not contain a verified Office Copy.");
+  const result=await api("/api/gatepasses",{method:"POST",body:JSON.stringify(gatepass)});
+  await loadData();
+  const first=rows.find(r=>r.gatepassId===gatepass.gatepass_number);
+  if(first){cur=first.id;renderList();renderPanel()}
+  status.textContent=`Imported ${result.imported} manifest rows from Office Copy ${gatepass.gatepass_number}. The PDF itself was not retained.`;
+  $("gatepassFile").value="";
+ }catch(error){status.textContent=readerError(error)}
+ finally{button.disabled=false}
+};
+const q=value=>'"'+String(value==null?"":value).replace(/"/g,'""')+'"';
+$("exp").onclick=()=>{
+ const lines=["booking,delivery_number,delivery_agent,status,gatepass,receiver,link"].concat(rows.map(r=>
+  [r.booking,r.tracking,carrierName(r.carrier),r.status||"Pending",r.gatepassId||"",r.receiver||"",linkFor(r)].map(q).join(",")
+ ));
+ const anchor=document.createElement("a");anchor.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/csv"}));anchor.download="deliveries.csv";anchor.click();
+ $("io").textContent="Downloaded deliveries.csv.";
 };
 $("all").onclick=async()=>{
- const io=$("io");
- for(let i=0;i<rows.length;i++){
-  const r=rows[i];io.textContent="Reading "+(i+1)+" of "+rows.length+"…";
-  try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}))}
-  catch(e){io.textContent=e.message||NOREADER;return}
+ const ready=rows.filter(r=>r.tracking&&r.carrier),io=$("io");
+ if(!ready.length){io.textContent="No deliveries have both a delivery number and agent yet.";return}
+ let updated=0,failed=0;
+ for(let i=0;i<ready.length;i++){
+  const record=ready[i];io.textContent=`Reading ${i+1} of ${ready.length}…`;
+  try{await applyResult(record,await callReader("/track",{booking:record.booking,tracking:record.tracking,carrier:record.carrier,link:linkFor(record)||""}));updated++}
+  catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===NOREADER)break}
  }
- io.textContent=rows.length?"All bookings checked.":"No bookings to update.";
+ if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}.`;
 };
 $("imp").onclick=()=>$("imf").click();
-$("imf").onchange=async e=>{
- const f=e.target.files[0];if(!f)return;const io=$("io");
+$("imf").onchange=async event=>{
+ const file=event.target.files[0];if(!file)return;
+ const io=$("io");
  try{
-  const res=JSON.parse(await f.text());let n=0,bad=0;
-  for(const x of res){
-   const r=rows.find(a=>a.booking===x.booking&&a.tracking===x.tracking);if(!r)continue;
-   if(!x.events||!x.events.length){bad++;await save({...r,msg:"Reader: "+(x.error||"no events")+" ("+x.checked_at+")"});continue}
-   await applyResult(r,x);n++;
+  const results=JSON.parse(await file.text());let updated=0,failed=0;
+  for(const result of results){
+   const record=rows.find(r=>r.booking===result.booking&&r.tracking===result.tracking);if(!record)continue;
+   await applyResult(record,result);
+   if(result.events&&result.events.length)updated++;else failed++;
   }
-  io.textContent="Updated "+n+" booking(s)"+(bad?", "+bad+" couldn’t be read (see each booking’s message)":"")+".";
- }catch(err){io.textContent="That file couldn’t be read."}
- e.target.value="";
+  io.textContent=`Updated ${updated} delivery records${failed?"; "+failed+" had no carrier events":""}.`;
+ }catch(error){io.textContent="Could not read that results file."}
+ event.target.value="";
 };
-if(apiToken){
- $("apiToken").value=apiToken;
- $("connect").click();
-}
+renderAll();
+if(apiToken){$("apiToken").value=apiToken;$("connect").click()}
 </script>
 </body>
 </html>
