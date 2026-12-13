@@ -43,7 +43,12 @@ a{color:var(--ac)}
 <body>
 <div class="w">
 <h1>Tracking Bridge</h1>
-<p class="sub">Booking number ↔ delivery agent tracking number, with the latest update in one place.</p>
+<p class="sub">Save bookings in the database, then read carrier tracking updates into one timeline.</p>
+<div class="c" style="margin-bottom:16px">
+ <label for="apiToken">Database access code</label><input id="apiToken" type="password" autocomplete="current-password" placeholder="Enter your Cloudflare access code">
+ <div class="row"><button class="p" id="connect">Connect database</button></div>
+ <div class="mut" id="connectionStatus" style="margin-top:6px">Enter the access code configured for this app to load saved bookings.</div>
+</div>
 <div class="g">
  <div>
   <div class="c">
@@ -54,7 +59,7 @@ a{color:var(--ac)}
    <div class="row"><button class="p" id="add">Save &amp; track</button></div>
   </div>
   <div style="height:12px"></div>
-  <div class="c"><div class="mut" style="margin-bottom:8px">Bookings</div><div id="list"></div><div class="row"><button id="exp">Export bookings (CSV)</button><button id="imp">Import results (JSON)</button><input type="file" id="imf" accept=".json" hidden></div><div class="mut" id="io" style="margin-top:6px"></div></div>
+  <div class="c"><div class="mut" style="margin-bottom:8px">Bookings</div><div id="list"></div><div class="row"><button id="exp">Export bookings (CSV)</button><button id="all">Update all</button><button id="imp">Import results (JSON)</button><input type="file" id="imf" accept=".json" hidden></div><div class="mut" id="io" style="margin-top:6px"></div></div>
  </div>
  <div class="c" id="panel"></div>
 </div>
@@ -91,8 +96,8 @@ const CARRIERS={
 };
 const $=id=>document.getElementById(id);
 const sel=$("ca");
-sel.innerHTML='<option value="">Auto-detect</option>'+Object.entries(CARRIERS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join("");
-const C=k=>CARRIERS[k]||{n:"Other",u:T};
+sel.innerHTML='<option value="">Auto-detect</option>'+Object.entries(CARRIERS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join("")+'<option value="other">Other (custom tracking link)</option>';
+const C=k=>CARRIERS[k]||{n:"Other",u:null};
 const UPU={JP:"jp",KR:"epost",TH:"thai",AU:"aupost",AE:"emirates",QA:"qatar"};
 function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
  if(/^1Z[0-9A-Z]{16}$/.test(t))return"ups";
@@ -100,19 +105,28 @@ function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
  if(/^\d{10}$/.test(t))return"dhl";
  return null}
 $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det").textContent=d?"Detected: "+C(d).n:(v?"Pick the delivery agent (this number fits more than one)":"")});
-function linkFor(r){const c=C(r.carrier);return r.link?r.link.replace(/\{t\}/g,encodeURIComponent(r.tracking)):(c.u?c.u(encodeURIComponent(r.tracking)):null)}
+function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
-let rows=[],cur=null,dbh=null;
-const LS="trackbridge.v1";
-function lsLoad(){try{return JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){return[]}}
-function lsSave(){try{localStorage.setItem(LS,JSON.stringify(rows))}catch(e){}}
+let rows=[],cur=null;
+let apiToken=sessionStorage.getItem("trackingApiToken")||"";
+async function api(path,options){
+ const headers=new Headers(options&&options.headers||{});
+ headers.set("Authorization","Bearer "+apiToken);
+ if(options&&options.body)headers.set("Content-Type","application/json");
+ const response=await fetch(path,{...options,headers});
+ if(!response.ok){
+  const result=await response.json().catch(()=>({}));
+  throw new Error(result.error||"Request failed ("+response.status+")");
+ }
+ return response.status===204?null:response.json();
+}
 async function save(r){
- if(dbh){try{await dbh.doc("bookings/"+r.id).set(r);return}catch(e){}}
- const i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;lsSave();renderList();if(cur===r.id)renderPanel();
+ r=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
+ const i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;renderList();if(cur===r.id)renderPanel();
 }
 async function remove(id){
- if(dbh){try{await dbh.doc("bookings/"+id).delete();return}catch(e){}}
- rows=rows.filter(x=>x.id!==id);lsSave();if(cur===id)cur=null;renderList();renderPanel();
+ await api("/api/bookings/"+encodeURIComponent(id),{method:"DELETE"});
+ rows=rows.filter(x=>x.id!==id);if(cur===id)cur=null;renderList();renderPanel();
 }
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function cls(s){s=(s||"").toLowerCase();return /deliver/.test(s)?"st-delivered":/exception|fail|return|held/.test(s)?"st-exception":"st-transit"}
@@ -131,7 +145,7 @@ function renderPanel(){
  <div class="big ${cls(r.status)}">${esc(r.status||"No update yet")}</div>
  <div class="mut">${esc(r.location||"")}${r.location&&r.time?" · ":""}${esc(r.time||"")}</div>
  ${r.src?`<div class="mut">Source: ${esc(r.src)}</div>`:""}
- <div class="row">${lk?`<a href="${esc(lk)}" target="_blank" rel="noopener"><button class="p">Open on ${esc(c.n)} ↗</button></a>`:""}<button id="fetch">Try auto lookup</button><button id="del">Delete</button></div>
+ <div class="row">${lk?`<a href="${esc(lk)}" target="_blank" rel="noopener"><button class="p">Open on ${esc(c.n)} ↗</button></a>`:""}<button id="fetch">Read carrier page with AI</button><button id="del">Delete</button></div>
  <div class="mut" id="msg" style="margin-top:8px">${esc(r.msg||"")}</div>
  ${(!c.u&&!r.link&&!c.manual)?`<label>No direct link on file for ${esc(c.n)}. Paste this shipment’s tracking link (use {t} where its tracking number goes):</label><input id="lk" placeholder="https://example.com/track?no={t}"><div class="row"><button id="lks">Save link</button></div>`:""}
  <hr>
@@ -142,43 +156,63 @@ function renderPanel(){
  <input id="ms" placeholder="Status, e.g. Out for delivery"><input id="ml" placeholder="Location (optional)" style="margin-top:6px">
  <div class="row"><button id="madd">Add to timeline</button></div>
  <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No timeline entries yet.</div>'}</div>
- <div class="note">This page can’t read carrier websites itself. Status shown as “carrier page” was copied from the carrier’s own text, word for word. Always confirm important shipments on the carrier link.</div>`;
- $("del").onclick=()=>remove(r.id);
+ <div class="note">Live reading uses the private reader running on your PC (python tracker.py --serve) and your Anthropic API key. It copies events from the carrier page; blocked pages must be checked manually. Always confirm important shipments on the carrier link.</div>`;
+ $("del").onclick=async()=>{try{await remove(r.id)}catch(e){$("connectionStatus").textContent=e.message||"Could not delete booking."}};
  $("fetch").onclick=()=>lookup(r);
  $("pr").onclick=()=>parsePaste(r);
- $("madd").onclick=()=>{const s=$("ms").value.trim();if(!s)return;push(r,{status:s,location:$("ml").value.trim(),time:new Date().toLocaleString(),src:"manual"})};
- const ls=$("lks");if(ls)ls.onclick=()=>{const v=$("lk").value.trim();if(/^https:\/\//.test(v))save({...r,link:v});else $("msg").textContent="Link must start with https://"};
+ $("madd").onclick=async()=>{const s=$("ms").value.trim();if(!s)return;try{await push(r,{status:s,location:$("ml").value.trim(),time:new Date().toLocaleString(),src:"manual"})}catch(e){$("msg").textContent=e.message||"Could not save update."}};
+ const ls=$("lks");if(ls)ls.onclick=async()=>{const v=$("lk").value.trim();if(/^https:\/\//.test(v)){try{await save({...r,link:v})}catch(e){$("msg").textContent=e.message||"Could not save link."}}else $("msg").textContent="Link must start with https://"};
 }
-function push(r,h){save({...r,status:h.status,location:h.location||"",time:h.time,src:h.src,history:[...(r.history||[]),h],msg:""})}
+function push(r,h){return save({...r,status:h.status,location:h.location||"",time:h.time,src:h.src,history:[...(r.history||[]),h],msg:""})}
+const READER="http://localhost:8765";
+const NOREADER="Reader not reachable. On your PC, run python tracker.py --serve and allow this page to access localhost.";
+async function callReader(path,body){
+ let response;
+ try{response=await fetch(READER+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
+ catch(e){throw new Error(NOREADER)}
+ let result;
+ try{result=await response.json()}catch(e){throw new Error("The reader returned an invalid response.")}
+ if(!response.ok)throw new Error(result.error||"Reader request failed");
+ return result;
+}
+async function applyResult(r,result){
+ if(!result||!result.events||!result.events.length){
+  return save({...r,msg:"Reader: "+((result&&result.error)||"no events found")});
+ }
+ const events=result.events.map(event=>({status:event.status||"",location:event.location||"",time:event.time||"",src:"carrier page"}));
+ const newest=events[0];
+ return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]).filter(event=>event.src!=="carrier page"),...events.slice().reverse()],msg:""});
+}
 async function parsePaste(r){
  const txt=$("pt").value.trim(),m=$("msg"),b=$("pr");
  if(!txt){m.textContent="Paste the carrier’s tracking text first.";return}
  b.disabled=true;m.textContent="Reading…";
  try{
-  const sample=await claude.use("sample");
-  if(!sample){m.textContent="Reader unavailable here. Use “Add to timeline” instead.";b.disabled=false;return}
-  const out=await sample(`Below is text copied from ${C(r.carrier).n}’s tracking page for tracking number ${r.tracking}. Extract the tracking events. Copy each status wording, place and date/time EXACTLY as written: do not translate, shorten, reword or invent anything, and skip anything that is not a tracking event. Order newest first. Reply with JSON only, no backticks: {"found":boolean,"events":[{"status":"","location":"","time":""}]}. If there are no events, found is false.\n\nTEXT:\n`+txt.slice(0,12000),{cache:false});
-  let j;try{j=JSON.parse(out.text.replace(/```json|```/g,"").trim())}catch(e){j=null}
-  if(!j||!j.found||!j.events||!j.events.length){m.textContent="No tracking events found in that text.";b.disabled=false;return}
-  const ev=j.events.map(e=>({status:String(e.status||""),location:String(e.location||""),time:String(e.time||""),src:"carrier page"}));
-  const keep=(r.history||[]).filter(h=>h.src!=="carrier page");
-  const top=ev[0];
-  await save({...r,status:top.status,location:top.location,time:top.time,src:"carrier page (pasted "+new Date().toLocaleString()+")",history:[...keep,...ev.slice().reverse()],msg:""});
- }catch(e){const mm=$("msg");if(mm)mm.textContent="Couldn’t read it ("+(e&&e.code||"error")+")."}
+  await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text:txt}));
+ }catch(e){const mm=$("msg");if(mm)mm.textContent=e.message||NOREADER}
  const bb=$("pr");if(bb)bb.disabled=false;
 }
 async function lookup(r){
- const b=$("fetch"),m=$("msg");b.disabled=true;m.textContent="Looking up…";
+ const b=$("fetch"),m=$("msg");b.disabled=true;m.textContent="Reading the carrier page…";
  try{
-  const sample=await claude.use("sample");
-  if(!sample){m.textContent="Lookup unavailable here. Use the carrier link.";b.disabled=false;return}
-  const out=await sample(`You are a parcel tracking assistant. Carrier: ${C(r.carrier).n}. Tracking number: ${r.tracking}. You may only report a status if you can verify it from live carrier data right now; never guess or invent scans. Reply with JSON only, no backticks: {"verified":boolean,"status":string,"location":string,"time":string}.`,{cache:false});
-  let j;try{j=JSON.parse(out.text.replace(/```json|```/g,"").trim())}catch(e){j=null}
-  if(j&&j.verified&&j.status)push(r,{status:j.status,location:j.location||"",time:j.time||new Date().toLocaleString(),src:"auto lookup (verify on carrier page)"});
-  else await save({...r,msg:"Couldn’t verify a live status. Open the carrier link, copy its tracking text and paste it below."});
- }catch(e){const mm=$("msg");if(mm)mm.textContent="Lookup failed ("+(e&&e.code||"error")+"). Use the carrier link."}
+  await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}));
+ }catch(e){const mm=$("msg");if(mm)mm.textContent=e.message||NOREADER}
  const bb=$("fetch");if(bb)bb.disabled=false;
 }
+$("connect").onclick=async()=>{
+ const status=$("connectionStatus"),token=$("apiToken").value.trim();
+ if(!token){status.textContent="Enter the database access code first.";return}
+ apiToken=token;sessionStorage.setItem("trackingApiToken",token);
+ status.textContent="Connecting…";
+ try{
+  rows=await api("/api/bookings");
+  status.textContent="Connected. Bookings are saved in the Cloudflare database.";
+  renderList();renderPanel();
+ }catch(e){
+  apiToken="";sessionStorage.removeItem("trackingApiToken");
+  status.textContent=e.message||"Could not connect.";
+ }
+};
 $("add").onclick=async()=>{
  const booking=$("bk").value.trim(),tracking=$("tn").value.trim().replace(/\s+/g,"");
  if(!booking||!tracking){$("det").textContent="Enter both a booking number and a tracking number";return}
@@ -186,17 +220,27 @@ $("add").onclick=async()=>{
  if(!carrier){$("det").textContent="Pick the delivery agent first";return}
  const id=(booking+"_"+tracking).replace(/[^\w-]/g,"").slice(0,120);
  const old=rows.find(x=>x.id===id);
- await save(old||{id,booking,tracking,carrier,status:"",location:"",time:"",history:[],created:Date.now()});
- cur=id;$("bk").value="";$("tn").value="";$("det").textContent="";sel.value="";
- renderList();renderPanel();
+ try{
+  await save(old||{id,booking,tracking,carrier,status:"",location:"",time:"",history:[],created:Date.now()});
+  cur=id;$("bk").value="";$("tn").value="";$("det").textContent="";sel.value="";
+  renderList();renderPanel();
+ }catch(e){$("det").textContent=e.message||"Could not save this booking."}
 };
 const q=s=>'"'+String(s||"").replace(/"/g,'""')+'"';
 $("exp").onclick=async()=>{
  const io=$("io");
- try{const d=await claude.use("downloads");if(!d){io.textContent="Export isn’t available in this view.";return}
-  const L=["booking,tracking,carrier,link"].concat(rows.map(r=>[r.booking,r.tracking,r.carrier,linkFor(r)].map(q).join(",")));
-  await d.save({filename:"bookings.csv",data:L.join("\n")});io.textContent="Saved bookings.csv. Run tracker.py on it.";
- }catch(e){io.textContent="Export didn’t finish ("+(e&&e.code||"error")+")."}
+ const L=["booking,tracking,carrier,link"].concat(rows.map(r=>[r.booking,r.tracking,r.carrier,linkFor(r)].map(q).join(",")));
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([L.join("\n")],{type:"text/csv"}));a.download="bookings.csv";a.click();
+ io.textContent="Downloaded bookings.csv.";
+};
+$("all").onclick=async()=>{
+ const io=$("io");
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i];io.textContent="Reading "+(i+1)+" of "+rows.length+"…";
+  try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}))}
+  catch(e){io.textContent=e.message||NOREADER;return}
+ }
+ io.textContent=rows.length?"All bookings checked.":"No bookings to update.";
 };
 $("imp").onclick=()=>$("imf").click();
 $("imf").onchange=async e=>{
@@ -206,23 +250,16 @@ $("imf").onchange=async e=>{
   for(const x of res){
    const r=rows.find(a=>a.booking===x.booking&&a.tracking===x.tracking);if(!r)continue;
    if(!x.events||!x.events.length){bad++;await save({...r,msg:"Reader: "+(x.error||"no events")+" ("+x.checked_at+")"});continue}
-   const ev=x.events.map(v=>({status:v.status||"",location:v.location||"",time:v.time||"",src:"carrier page"}));
-   const top=ev[0];
-   await save({...r,status:top.status,location:top.location,time:top.time,src:"carrier page, read "+x.checked_at,history:[...(r.history||[]).filter(h=>h.src!=="carrier page"),...ev.slice().reverse()],msg:""});n++;
+   await applyResult(r,x);n++;
   }
   io.textContent="Updated "+n+" booking(s)"+(bad?", "+bad+" couldn’t be read (see each booking’s message)":"")+".";
  }catch(err){io.textContent="That file couldn’t be read."}
  e.target.value="";
 };
-rows=lsLoad();renderList();renderPanel();
-(async()=>{
- try{
-  const db=await claude.use("db");
-  if(!db)return;
-  dbh=db;
-  db.collection("bookings").onSnapshot(s=>{rows=s.docs.map(d=>d.data()).sort((a,b)=>(b.created||0)-(a.created||0));renderList();renderPanel()});
- }catch(e){dbh=null}
-})();
+if(apiToken){
+ $("apiToken").value=apiToken;
+ $("connect").click();
+}
 </script>
 </body>
 </html>
