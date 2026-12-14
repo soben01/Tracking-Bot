@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Tracking Bridge - Shipment Dashboard</title>
-<meta name="claude:search" content="Shipment dashboard with D1-backed deliveries, Office Copy gate-pass imports, delivery-agent assignments, status filters, and on-demand AI-assisted carrier tracking.">
+<meta name="claude:search" content="Shipment dashboard with Google Sheets-backed deliveries, Office Copy gate-pass imports, delivery-agent assignments, status filters, and on-demand AI-assisted carrier tracking.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f3f6fa;--card:#fff;--tx:#172230;--mut:#657487;--bd:#dfe6ee;--ac:#126a53;--acx:#fff;--ok:#167448;--wn:#996000;--er:#b42318;--shadow:0 5px 18px #1722300b;color-scheme:light}
@@ -21,6 +21,9 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .login-card{width:min(100%,390px);background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:24px;box-shadow:var(--shadow)}
 .login-card p{color:var(--mut);font-size:13px;margin:4px 0 16px}
 .login-card button{width:100%;margin-top:14px}
+.login-input-wrap{position:relative}
+.login-input-wrap input{padding-right:70px}
+.login-card .login-reveal{position:absolute;right:5px;top:50%;width:auto;margin:0;padding:5px 8px;transform:translateY(-50%);border:0;background:transparent;color:var(--mut);font-size:12px}
 .login-message{min-height:20px;color:var(--er);font-size:12px;margin-top:8px}
 .metrics{display:grid;grid-template-columns:repeat(8,minmax(110px,1fr));gap:10px;margin:0 0 18px}
 .metric{min-height:82px;text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
@@ -73,7 +76,10 @@ a{color:var(--ac)}
   <h1>Admin sign-in</h1>
   <p>Sign in to access the shipment dashboard.</p>
   <label for="adminPasscode">Admin passcode</label>
-  <input id="adminPasscode" type="password" autocomplete="current-password" required maxlength="256" autofocus>
+  <div class="login-input-wrap">
+   <input id="adminPasscode" type="password" autocomplete="current-password" aria-describedby="loginMessage" required maxlength="256" autofocus>
+   <button class="login-reveal" id="togglePasscode" type="button" aria-controls="adminPasscode" aria-label="Show admin passcode" aria-pressed="false">Show</button>
+  </div>
   <button class="p" id="loginButton" type="submit">Sign in</button>
   <div class="login-message" id="loginMessage" role="status" aria-live="polite"></div>
  </form>
@@ -102,7 +108,7 @@ a{color:var(--ac)}
    <p class="mut">Upload a searchable Office Copy PDF (8 MB max). Cloudflare reads the left-hand Office Copy when both copies are side by side; the Forwarder Copy is ignored. The PDF itself is never stored.</p>
    <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
    <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
-   <div class="connection-status" id="gatepassStatus">Parsed gate pass and parcel data are stored in D1; the PDF file itself is not retained.</div>
+   <div class="connection-status" id="gatepassStatus">Parsed gate pass and parcel data are stored in Google Sheets; the PDF file itself is not retained.</div>
    <div id="gatepassList"></div>
   </section>
   <section class="c">
@@ -121,7 +127,7 @@ a{color:var(--ac)}
    <div class="connection-status" id="io"></div>
   </section>
  </aside>
- <section class="c" id="panel"><div class="empty">Connect to the database to view deliveries.</div></section>
+ <section class="c" id="panel"><div class="empty">Connect to Google Sheets to view deliveries.</div></section>
 </div>
 </div>
 <script>
@@ -241,7 +247,7 @@ async function loadData(){
  const [bookings,passes,settings]=await Promise.all([
   api("/api/bookings"),api("/api/gatepasses"),api("/api/settings/notifications")
  ]);
- if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("The database returned an invalid response.");
+ if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("Google Sheets returned an invalid response.");
  rows=bookings;gatepasses=passes;
  $("notificationRecipients").value=settings.recipients.join("\n");
  $("notificationSettingsStatus").textContent=
@@ -387,6 +393,15 @@ $("loginForm").onsubmit=async event=>{
   $("connectionStatus").textContent="Signed in. This browser stays signed in for up to 30 days.";
  }catch(error){message.textContent=error.message||"Could not sign in."}
  finally{button.disabled=false}
+};
+$("togglePasscode").onclick=()=>{
+ const passcode=$("adminPasscode"),reveal=passcode.type==="password",position=passcode.selectionStart;
+ passcode.type=reveal?"text":"password";
+ $("togglePasscode").textContent=reveal?"Hide":"Show";
+ $("togglePasscode").setAttribute("aria-label",reveal?"Hide admin passcode":"Show admin passcode");
+ $("togglePasscode").setAttribute("aria-pressed",String(reveal));
+ passcode.focus();
+ if(position!==null)passcode.setSelectionRange(position,position);
 };
 $("logout").onclick=async()=>{
  const button=$("logout");button.disabled=true;

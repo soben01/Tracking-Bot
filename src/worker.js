@@ -11,6 +11,16 @@ const MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_GATEPASS_PAGES = 10;
 const MAX_GATEPASS_ITEMS = 100;
 const EMAIL_SETTINGS_KEY = "notification_recipients";
+let sheetsSchemaPromise;
+let googleAccessTokenCache;
+let googleAccessTokenExpiresAt = 0;
+const SHEETS = {
+  bookings: ["id", "created", "updated", "data"],
+  gatepasses: ["id", "gatepass_number", "status", "issued_at", "created", "updated", "data"],
+  sessions: ["token_hash", "created_at", "expires_at"],
+  login_attempts: ["client_key", "attempts", "window_started_at"],
+  app_settings: ["key", "value", "updated_at"],
+};
 
 const json = (body, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
@@ -49,30 +59,238 @@ function sessionCookie(token, maxAge) {
   return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/api; Max-Age=${maxAge}`;
 }
 
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function assertSheetsConfiguration(env) {
+  if (!env.GOOGLE_SHEET_ID || !env.GOOGLE_SERVICE_ACCOUNT_EMAIL || !env.GOOGLE_PRIVATE_KEY) {
+    throw new Error(
+      "Google Sheets is not configured. Set GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_EMAIL, and GOOGLE_PRIVATE_KEY.",
+    );
+  }
+}
+
+async function googleAccessToken(env) {
+  assertSheetsConfiguration(env);
+  if (googleAccessTokenCache && googleAccessTokenExpiresAt > Date.now() + 60_000) {
+    return googleAccessTokenCache;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claim = base64UrlEncode(new TextEncoder().encode(JSON.stringify({
+    iss: env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+    scope: "https://www.googleapis.com/auth/spreadsheets",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600,
+  })));
+  const unsignedToken = `${header}.${claim}`;
+  const pem = env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, "\n");
+  const keyBytes = Uint8Array.from(
+    atob(pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "")),
+    (character) => character.charCodeAt(0),
+  );
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    keyBytes,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsignedToken),
+  );
+  const assertion = `${unsignedToken}.${base64UrlEncode(new Uint8Array(signature))}`;
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  if (!response.ok) throw new Error(`Google authentication failed (HTTP ${response.status}).`);
+  const result = await response.json();
+  googleAccessTokenCache = result.access_token;
+  googleAccessTokenExpiresAt = Date.now() + result.expires_in * 1000;
+  return googleAccessTokenCache;
+}
+
+async function sheetsRequest(env, path, options = {}) {
+  const token = await googleAccessToken(env);
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(env.GOOGLE_SHEET_ID)}${path}`,
+    {
+      ...options,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(options.body ? { "content-type": "application/json" } : {}),
+        ...options.headers,
+      },
+    },
+  );
+  if (!response.ok) throw new Error(`Google Sheets API request failed (HTTP ${response.status}).`);
+  return response.status === 204 ? null : response.json();
+}
+
+function quotedRange(sheet, range) {
+  return `'${sheet}'!${range}`;
+}
+
+async function ensureSheetsSchema(env) {
+  if (!sheetsSchemaPromise) {
+    sheetsSchemaPromise = (async () => {
+      const metadata = await sheetsRequest(env, "?fields=sheets.properties(sheetId,title)");
+      const existing = new Set((metadata.sheets || []).map((sheet) => sheet.properties.title));
+      const missing = Object.keys(SHEETS).filter((sheet) => !existing.has(sheet));
+      if (missing.length) {
+        await sheetsRequest(env, ":batchUpdate", {
+          method: "POST",
+          body: JSON.stringify({
+            requests: missing.map((title) => ({ addSheet: { properties: { title } } })),
+          }),
+        });
+      }
+
+      const ranges = Object.keys(SHEETS).map((sheet) => quotedRange(sheet, "A1:Z1"));
+      const headers = await sheetsRequest(
+        env,
+        `/values:batchGet?${ranges.map((range) => `ranges=${encodeURIComponent(range)}`).join("&")}`,
+      );
+      const updates = [];
+      (headers.valueRanges || []).forEach((valueRange, index) => {
+        const title = Object.keys(SHEETS)[index];
+        const expected = SHEETS[title];
+        const actual = valueRange.values && valueRange.values[0];
+        if (!actual || actual.every((cell) => cell === "")) {
+          updates.push({
+            range: quotedRange(title, `A1:${columnName(expected.length)}1`),
+            values: [expected],
+          });
+        } else if (expected.some((name, column) => actual[column] !== name)) {
+          throw new Error(`The "${title}" sheet has unexpected column headers.`);
+        }
+      });
+      if (updates.length) {
+        await sheetsRequest(env, "/values:batchUpdate", {
+          method: "POST",
+          body: JSON.stringify({ valueInputOption: "RAW", data: updates }),
+        });
+      }
+    })().catch((error) => {
+      sheetsSchemaPromise = undefined;
+      throw error;
+    });
+  }
+  return sheetsSchemaPromise;
+}
+
+function columnName(number) {
+  let name = "";
+  while (number > 0) {
+    const remainder = (number - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    number = Math.floor((number - 1) / 26);
+  }
+  return name;
+}
+
+async function sheetRows(env, sheet) {
+  const result = await sheetsRequest(
+    env,
+    `/values/${encodeURIComponent(quotedRange(sheet, "A:Z"))}`,
+  );
+  return (result.values || []).slice(1).map((values, index) => {
+    const row = { _row: index + 2 };
+    SHEETS[sheet].forEach((column, position) => {
+      row[column] = values[position] === undefined ? "" : values[position];
+    });
+    return row;
+  }).filter((row) => SHEETS[sheet].some((column) => row[column] !== ""));
+}
+
+async function writeSheetRow(env, sheet, values, rowNumber) {
+  const headers = SHEETS[sheet];
+  const row = headers.map((header) => values[header] === undefined ? "" : values[header]);
+  if (rowNumber) {
+    const range = quotedRange(sheet, `A${rowNumber}:${columnName(headers.length)}${rowNumber}`);
+    await sheetsRequest(env, `/values/${encodeURIComponent(range)}?valueInputOption=RAW`, {
+      method: "PUT",
+      body: JSON.stringify({ values: [row] }),
+    });
+    return;
+  }
+  const range = encodeURIComponent(quotedRange(sheet, `A:${columnName(headers.length)}`));
+  await sheetsRequest(
+    env,
+    `/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    { method: "POST", body: JSON.stringify({ values: [row] }) },
+  );
+}
+
+async function appendSheetRows(env, sheet, records) {
+  if (!records.length) return;
+  const headers = SHEETS[sheet];
+  const values = records.map((record) =>
+    headers.map((header) => record[header] === undefined ? "" : record[header])
+  );
+  const range = encodeURIComponent(quotedRange(sheet, `A:${columnName(headers.length)}`));
+  await sheetsRequest(
+    env,
+    `/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+    { method: "POST", body: JSON.stringify({ values }) },
+  );
+}
+
+async function clearSheetRows(env, sheet, rows) {
+  if (!rows.length) return;
+  await sheetsRequest(env, "/values:batchClear", {
+    method: "POST",
+    body: JSON.stringify({
+      ranges: rows.map((row) => quotedRange(
+        sheet,
+        `A${row._row}:${columnName(SHEETS[sheet].length)}${row._row}`,
+      )),
+    }),
+  });
+}
+
+async function findSheetRow(env, sheet, key, value) {
+  return (await sheetRows(env, sheet)).find((row) => row[key] === value) || null;
+}
+
 async function hasSession(request, env) {
   const token = sessionToken(request);
   if (!/^[a-f0-9]{64}$/.test(token)) return false;
   const tokenHash = await sha256(token);
-  const session = await env.DB.prepare(
-    "SELECT token_hash FROM sessions WHERE token_hash = ? AND expires_at > ?",
-  ).bind(tokenHash, Date.now()).first();
-  return Boolean(session);
+  const session = await findSheetRow(env, "sessions", "token_hash", tokenHash);
+  return Boolean(session && Number(session.expires_at) > Date.now());
 }
 
 async function createSession(request, env) {
   const now = Date.now();
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const clientKey = await sha256(ip);
-  await env.DB.prepare(
-    "DELETE FROM login_attempts WHERE window_started_at <= ?",
-  ).bind(now - LOGIN_WINDOW_MS).run();
-  const attempt = await env.DB.prepare(
-    "SELECT attempts, window_started_at FROM login_attempts WHERE client_key = ?",
-  ).bind(clientKey).first();
+  const loginAttempts = await sheetRows(env, "login_attempts");
+  const activeAttempts = loginAttempts.filter(
+    (row) => Number(row.window_started_at) > now - LOGIN_WINDOW_MS,
+  );
+  await clearSheetRows(
+    env,
+    "login_attempts",
+    loginAttempts.filter((row) => Number(row.window_started_at) <= now - LOGIN_WINDOW_MS),
+  );
+  const attempt = activeAttempts.find((row) => row.client_key === clientKey);
 
-  if (attempt && attempt.attempts >= LOGIN_MAX_ATTEMPTS) {
+  if (attempt && Number(attempt.attempts) >= LOGIN_MAX_ATTEMPTS) {
     const retryAfter = Math.max(1, Math.ceil(
-      (attempt.window_started_at + LOGIN_WINDOW_MS - now) / 1000,
+      (Number(attempt.window_started_at) + LOGIN_WINDOW_MS - now) / 1000,
     ));
     return json(
       { error: "Too many failed sign-in attempts. Try again later." },
@@ -92,31 +310,28 @@ async function createSession(request, env) {
   }
 
   if (!constantTimeEqual(input.passcode, expected)) {
-    await env.DB.prepare(
-      `INSERT INTO login_attempts (client_key, attempts, window_started_at)
-       VALUES (?, 1, ?)
-       ON CONFLICT(client_key) DO UPDATE SET
-         attempts = CASE
-           WHEN login_attempts.window_started_at <= ? THEN 1
-           ELSE login_attempts.attempts + 1
-         END,
-         window_started_at = CASE
-           WHEN login_attempts.window_started_at <= ? THEN excluded.window_started_at
-           ELSE login_attempts.window_started_at
-         END`,
-    ).bind(clientKey, now, now - LOGIN_WINDOW_MS, now - LOGIN_WINDOW_MS).run();
+    const nextAttempt = attempt && Number(attempt.window_started_at) > now - LOGIN_WINDOW_MS
+      ? {
+          ...attempt,
+          attempts: Number(attempt.attempts) + 1,
+        }
+      : { client_key: clientKey, attempts: 1, window_started_at: now };
+    await writeSheetRow(env, "login_attempts", nextAttempt, attempt && attempt._row);
     return json({ error: "Invalid admin passcode." }, 401);
   }
 
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   const expiresAt = now + SESSION_TTL_SECONDS * 1000;
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)",
-    ).bind(await sha256(token), now, expiresAt),
-    env.DB.prepare("DELETE FROM login_attempts WHERE client_key = ?").bind(clientKey),
-    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+  const sessions = await sheetRows(env, "sessions");
+  await Promise.all([
+    writeSheetRow(env, "sessions", {
+      token_hash: await sha256(token),
+      created_at: now,
+      expires_at: expiresAt,
+    }),
+    clearSheetRows(env, "login_attempts", loginAttempts.filter((row) => row.client_key === clientKey)),
+    clearSheetRows(env, "sessions", sessions.filter((row) => Number(row.expires_at) <= now)),
   ]);
   return json(
     { authenticated: true },
@@ -397,8 +612,7 @@ function validRecipients(value) {
 }
 
 async function notificationRecipients(env) {
-  const setting = await env.DB.prepare("SELECT value FROM app_settings WHERE key = ?")
-    .bind(EMAIL_SETTINGS_KEY).first();
+  const setting = await findSheetRow(env, "app_settings", "key", EMAIL_SETTINGS_KEY);
   if (!setting) return [];
   try {
     const recipients = JSON.parse(setting.value);
@@ -589,15 +803,16 @@ function dailyReport(bookings, date) {
 
 async function sendDailySummary(env) {
   const recipients = await notificationRecipients(env);
-  const { results } = await env.DB.prepare("SELECT data FROM bookings ORDER BY created DESC").all();
-  const bookings = results.map((row) => JSON.parse(row.data));
+  const bookings = (await sheetRows(env, "bookings"))
+    .sort((a, b) => Number(b.created) - Number(a.created))
+    .map((row) => JSON.parse(row.data));
   const date = kathmanduDate();
   const pdf = makePdf(dailyReport(bookings, date));
   const count = await sendEmail(
     env,
     recipients,
     `Tracking Bot daily delivery summary - ${date}`,
-    `Attached is the daily delivery summary generated at 10:00 Asia/Kathmandu. It includes ${bookings.length} delivery record(s) from the latest stored D1 state; no carrier scan was run.`,
+    `Attached is the daily delivery summary generated at 10:00 Asia/Kathmandu. It includes ${bookings.length} delivery record(s) from the latest stored Google Sheets state; no carrier scan was run.`,
     [{ filename: `delivery-summary-${date}.pdf`, content: base64(pdf) }],
   );
   console.log(`Daily delivery summary sent to ${count} configured admin recipient(s).`);
@@ -656,45 +871,34 @@ async function saveGatepass(env, input) {
     })),
   };
   const gatepassData = JSON.stringify(gatepass);
-  const statements = [
-    env.DB.prepare(
-      `INSERT INTO gatepasses (id, gatepass_number, status, issued_at, created, updated, data)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         status = excluded.status,
-         issued_at = excluded.issued_at,
-         updated = excluded.updated,
-         data = excluded.data`,
-    ).bind(
-      gatepass.gatepass_number,
-      gatepass.gatepass_number,
-      gatepass.status,
-      gatepass.issued_at,
-      now,
-      now,
-      gatepassData,
-    ),
-  ];
+  const existingGatepass = await findSheetRow(
+    env,
+    "gatepasses",
+    "id",
+    gatepass.gatepass_number,
+  );
+  await writeSheetRow(env, "gatepasses", {
+    id: gatepass.gatepass_number,
+    gatepass_number: gatepass.gatepass_number,
+    status: gatepass.status,
+    issued_at: gatepass.issued_at,
+    created: existingGatepass ? existingGatepass.created : now,
+    updated: now,
+    data: gatepassData,
+  }, existingGatepass && existingGatepass._row);
+  const bookings = await sheetRows(env, "bookings");
+  const newBookings = [];
   for (const item of gatepass.manifest) {
     const booking = gatepassBooking(gatepass, item, now);
-    const data = JSON.stringify(booking);
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO bookings (id, booking, tracking, carrier, created, updated, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO NOTHING`,
-      ).bind(
-        booking.id,
-        booking.booking,
-        booking.tracking,
-        booking.carrier,
-        now,
-        now,
-        data,
-      ),
-    );
+    if (bookings.some((row) => row.id === booking.id)) continue;
+    newBookings.push({
+      id: booking.id,
+      created: now,
+      updated: now,
+      data: JSON.stringify(booking),
+    });
   }
-  await env.DB.batch(statements);
+  await appendSheetRows(env, "bookings", newBookings);
   return { gatepass, imported: gatepass.manifest.length };
 }
 
@@ -727,6 +931,8 @@ export default {
     }
 
     try {
+      await ensureSheetsSchema(env);
+
       if (url.pathname === "/api/login") {
         return request.method === "POST"
           ? await createSession(request, env)
@@ -737,8 +943,13 @@ export default {
         if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
         const token = sessionToken(request);
         if (/^[a-f0-9]{64}$/.test(token)) {
-          await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
-            .bind(await sha256(token)).run();
+          const session = await findSheetRow(
+            env,
+            "sessions",
+            "token_hash",
+            await sha256(token),
+          );
+          if (session) await clearSheetRows(env, "sessions", [session]);
         }
         return json(
           { authenticated: false },
@@ -773,10 +984,12 @@ export default {
         if (!recipients) {
           return json({ error: "Enter up to 10 valid admin email addresses." }, 400);
         }
-        await env.DB.prepare(
-          `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        ).bind(EMAIL_SETTINGS_KEY, JSON.stringify(recipients), Date.now()).run();
+        const setting = await findSheetRow(env, "app_settings", "key", EMAIL_SETTINGS_KEY);
+        await writeSheetRow(env, "app_settings", {
+          key: EMAIL_SETTINGS_KEY,
+          value: JSON.stringify(recipients),
+          updated_at: Date.now(),
+        }, setting && setting._row);
         return json({
           recipients,
           senderConfigured: Boolean(env.RESEND_FROM_EMAIL),
@@ -785,10 +998,9 @@ export default {
       }
 
       if (url.pathname === "/api/bookings" && request.method === "GET") {
-        const { results } = await env.DB.prepare(
-          "SELECT data FROM bookings ORDER BY created DESC",
-        ).all();
-        return json(results.map((row) => JSON.parse(row.data)));
+        const rows = await sheetRows(env, "bookings");
+        rows.sort((a, b) => Number(b.created) - Number(a.created));
+        return json(rows.map((row) => JSON.parse(row.data)));
       }
 
       if (url.pathname === "/api/bookings" && request.method === "POST") {
@@ -798,24 +1010,13 @@ export default {
         }
         const now = Date.now();
         const data = JSON.stringify({ ...booking, updated: now });
-        await env.DB.prepare(
-          `INSERT INTO bookings (id, booking, tracking, carrier, created, updated, data)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             booking = excluded.booking,
-             tracking = excluded.tracking,
-             carrier = excluded.carrier,
-             updated = excluded.updated,
-             data = excluded.data`,
-        ).bind(
-          booking.id,
-          booking.booking.trim(),
-          booking.tracking.trim(),
-          booking.carrier.trim(),
-          booking.created || now,
-          now,
+        const existing = await findSheetRow(env, "bookings", "id", booking.id);
+        await writeSheetRow(env, "bookings", {
+          id: booking.id,
+          created: booking.created || now,
+          updated: now,
           data,
-        ).run();
+        }, existing && existing._row);
         return json(JSON.parse(data));
       }
 
@@ -845,10 +1046,9 @@ export default {
       }
 
       if (url.pathname === "/api/gatepasses" && request.method === "GET") {
-        const { results } = await env.DB.prepare(
-          "SELECT data FROM gatepasses ORDER BY issued_at DESC",
-        ).all();
-        return json(results.map((row) => JSON.parse(row.data)));
+        const rows = await sheetRows(env, "gatepasses");
+        rows.sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at)));
+        return json(rows.map((row) => JSON.parse(row.data)));
       }
 
       if (url.pathname === "/api/gatepasses" && request.method === "POST") {
@@ -872,7 +1072,7 @@ export default {
             )) {
           return json({ error: "The carrier refresh did not contain valid status events." }, 400);
         }
-        const row = await env.DB.prepare("SELECT data FROM bookings WHERE id = ?").bind(id).first();
+        const row = await findSheetRow(env, "bookings", "id", id);
         if (!row) return json({ error: "Delivery not found." }, 404);
         const booking = JSON.parse(row.data);
         const events = input.events.map((event) => ({
@@ -900,9 +1100,11 @@ export default {
           updated: Date.now(),
         };
         const data = JSON.stringify(updated);
-        await env.DB.prepare(
-          "UPDATE bookings SET updated = ?, data = ? WHERE id = ?",
-        ).bind(updated.updated, data, id).run();
+        await writeSheetRow(env, "bookings", {
+          ...row,
+          updated: updated.updated,
+          data,
+        }, row._row);
         let notification = { sent: 0 };
         try {
           notification = await sendStatusAlert(
@@ -919,20 +1121,27 @@ export default {
       const deleteMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)$/);
       if (deleteMatch && request.method === "DELETE") {
         const id = decodeURIComponent(deleteMatch[1]);
-        await env.DB.prepare("DELETE FROM bookings WHERE id = ?").bind(id).run();
+        const row = await findSheetRow(env, "bookings", "id", id);
+        if (row) await clearSheetRows(env, "bookings", [row]);
         return new Response(null, { status: 204 });
       }
 
       return json({ error: "Not found." }, 404);
     } catch (error) {
       console.error("Tracking API request failed:", error);
-      return json({ error: "The database request failed." }, 500);
+      return json({
+        error: error instanceof Error && error.message.startsWith("Google Sheets is not configured.")
+          ? error.message
+          : error instanceof Error && error.message.startsWith("Google ")
+            ? error.message
+            : "The Google Sheets request failed.",
+      }, 500);
     }
   },
 
   async scheduled(controller, env, ctx) {
     if (controller.cron !== "15 4 * * *") return;
-    ctx.waitUntil(sendDailySummary(env).catch((error) => {
+    ctx.waitUntil(ensureSheetsSchema(env).then(() => sendDailySummary(env)).catch((error) => {
       console.error("Scheduled daily summary failed:", error instanceof Error ? error.message : error);
     }));
   },

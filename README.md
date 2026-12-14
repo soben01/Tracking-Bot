@@ -1,24 +1,29 @@
 # Tracking Bridge
 
-The site saves bookings and tracking history in Cloudflare D1. Live carrier-page
+The site saves bookings and tracking history in Google Sheets. Live carrier-page
 reading and AI extraction run locally on your PC using Ollama. No paid AI API
 key or per-request AI charge is required.
 
-## Deploy the site and database
+## Set up Google Sheets and deploy
 
-1. In Cloudflare Dashboard, open **Storage & databases → D1** and create a
-   database named `tracking-bot`, or select the existing database with that name.
-2. Copy its **Database ID** (a UUID) and replace
-   `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.toml`. The database name alone is
-   not a valid ID.
-3. From this repository, apply all database migrations with
-   `npx wrangler d1 migrations apply tracking-bot --remote`. If prompted, run
-   `npx wrangler login` first. The migrations create booking, gate-pass,
-   login-session, and notification-settings storage. If using the D1 dashboard query editor, apply
-   `migrations/0001_create_bookings.sql` and then
-   `migrations/0002_create_gatepasses.sql` and
-   `migrations/0003_create_auth.sql` and
-   `migrations/0004_create_app_settings.sql`.
+1. In Google Cloud Console, create or select a project, enable the **Google
+   Sheets API**, and create a service account with a JSON key.
+2. Create a Google spreadsheet and share it only with the admins and the service
+   account's email address, giving the service account **Editor** access. Copy
+   the spreadsheet ID from its URL
+   (the value between `/d/` and `/edit`).
+3. Configure the Worker secrets. Wrangler will prompt for each value:
+
+   ```powershell
+   npx wrangler secret put GOOGLE_SHEET_ID
+   npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_EMAIL
+   npx wrangler secret put GOOGLE_PRIVATE_KEY
+   ```
+
+   Use the spreadsheet ID, service account email, and the complete `private_key`
+   value from the downloaded JSON key. Never commit the private key. On the first
+   API request the Worker creates the required tabs and column headers in the
+   spreadsheet.
 4. Configure the admin sign-in secret once with
    `npx wrangler secret put ADMIN_PASSCODE`. Use a unique passphrase of at least
    16 characters; the short code `4565` is not accepted. Wrangler prompts for
@@ -27,9 +32,14 @@ key or per-request AI charge is required.
    `npm install`.
 6. Deploy the site and Worker: `npx wrangler deploy`.
 
-The browser no longer needs the D1 access code. Successful sign-in creates a
-secure, HttpOnly browser session that lasts up to 30 days or until logout. Login
-allows five failed attempts per IP per 15-minute window.
+Successful sign-in creates a secure, HttpOnly browser session that lasts up to
+30 days or until logout. Login allows five failed attempts per IP per 15-minute
+window. Google Sheets is intended for this app's low-volume use and does not
+provide database transactions or database-grade concurrency.
+
+The current Worker no longer reads or writes Cloudflare D1. Existing D1 data is
+not copied automatically; export any records you need before switching, and
+keep a backup of the old database until you verify the spreadsheet.
 
 ## Start the AI tracking reader on your PC
 
@@ -83,20 +93,19 @@ When both copies are side by side, only the left-hand Office Copy contributes
 text and the Forwarder Copy is ignored. Scanned/image-only PDFs, ambiguous copy
 layouts, PDFs over 10 pages, and manifests over 100 rows are rejected. Gate-pass
 number, manifest parcel count, and summary totals are validated before import.
-Only extracted structured gate-pass and manifest fields are saved to D1; the
-original PDF is not stored.
+Only extracted structured gate-pass and manifest fields are saved to Google
+Sheets; the original PDF is not stored.
 
 Manifest entries appear as pending deliveries. Add each carrier delivery
 number and delivery agent in the shipment panel; saving an assignment starts
-the AI lookup and records verified events in D1.
+the AI lookup and records verified events in Google Sheets.
 
 ## Admin email notifications
 
-Email is sent only to admin-configured addresses. After applying migration
-`0004_create_app_settings.sql`, sign in and use **Email notifications** in the
-dashboard to save up to 10 admin recipients. These addresses are stored in D1
-and are never sent to shipment recipients or phone numbers. WhatsApp
-notifications are not enabled.
+Email is sent only to admin-configured addresses. Sign in and use **Email
+notifications** in the dashboard to save up to 10 admin recipients. These
+addresses are stored in Google Sheets and are never sent to shipment recipients
+or phone numbers. WhatsApp notifications are not enabled.
 
 Set up a Resend account and verify the sending domain/address with Resend.
 Configure the verified sender address as the Worker variable
@@ -122,7 +131,7 @@ The Worker does not poll carriers in the background.
 
 The Worker sends a PDF snapshot every day at **10:00 Asia/Kathmandu**. Its
 Cloudflare cron is `15 4 * * *` (UTC); the attachment includes every delivery
-row and its latest stored status, timestamp, and location from D1. It is not a
-fresh carrier scan. Remaining setup: apply migrations, deploy, verify the
-Resend sender domain, set both Resend variables/secrets, and choose admin
+row and its latest stored status, timestamp, and location from Google Sheets. It is not a
+fresh carrier scan. Remaining setup: deploy, verify the Resend sender domain,
+set both Resend variables/secrets, and choose admin
 recipients in the dashboard.
