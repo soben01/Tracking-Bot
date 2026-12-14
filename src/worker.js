@@ -11,6 +11,8 @@ const MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_GATEPASS_PAGES = 10;
 const MAX_GATEPASS_ITEMS = 100;
 const EMAIL_SETTINGS_KEY = "notification_recipients";
+const WHATSAPP_SETTINGS_KEY = "notification_whatsapp_recipients";
+const EMAIL_PATTERN = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$/i;
 let sheetsSchemaPromise;
 let googleAccessTokenCache;
 let googleAccessTokenExpiresAt = 0;
@@ -46,6 +48,20 @@ function constantTimeEqual(left, right) {
     difference |= (a[i] || 0) ^ (b[i] || 0);
   }
   return difference === 0;
+}
+
+function hasTrackerServiceAuth(request, env) {
+  const expected = env.TRACKER_SERVICE_TOKEN;
+  const authorization = request.headers.get("authorization") || "";
+  const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  return typeof expected === "string" && expected.length >= 32 &&
+    constantTimeEqual(supplied, expected);
+}
+
+function terminalDeliveryStatus(status) {
+  const value = String(status || "");
+  const completed = /\bdelivered\b|delivery complete|proof of delivery/i.test(value);
+  return completed && !/\bnot\b.{0,30}\bdelivered\b/i.test(value);
 }
 
 function sessionToken(request) {
@@ -633,13 +649,32 @@ function validRecipients(value) {
   for (const candidate of value) {
     if (typeof candidate !== "string") return null;
     const email = candidate.trim();
-    if (!email || email.length > 254 ||
-        !/^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$/i.test(email)) {
+    if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
       return null;
     }
     if (!recipients.some((known) => known.toLowerCase() === email.toLowerCase())) recipients.push(email);
   }
   return recipients;
+}
+
+function validPhoneRecipients(value) {
+  if (!Array.isArray(value) || value.length > 10) return null;
+  const recipients = [];
+  for (const candidate of value) {
+    if (typeof candidate !== "string") return null;
+    const phone = candidate.trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return null;
+    if (!recipients.includes(phone)) recipients.push(phone);
+  }
+  return recipients;
+}
+
+function validResendSender(value) {
+  if (typeof value !== "string" || value.length > 320) return false;
+  const sender = value.trim();
+  const match = /^(?:[^<>]+<([^<>]+)>|([^<>]+))$/.exec(sender);
+  const address = match && (match[1] || match[2]);
+  return Boolean(address && address.length <= 254 && EMAIL_PATTERN.test(address.trim()));
 }
 
 async function notificationRecipients(env) {
@@ -653,11 +688,46 @@ async function notificationRecipients(env) {
   }
 }
 
+async function whatsappNotificationRecipients(env) {
+  const setting = await findSheetRow(env, "app_settings", "key", WHATSAPP_SETTINGS_KEY);
+  if (!setting) return [];
+  try {
+    const recipients = JSON.parse(setting.value);
+    return validPhoneRecipients(recipients) || [];
+  } catch {
+    return [];
+  }
+}
+
 function emailConfigurationIssue(env, recipients) {
   if (!env.RESEND_API_KEY) return "Email is not configured: set the RESEND_API_KEY Worker secret.";
-  if (!env.RESEND_FROM_EMAIL) return "Email is not configured: set the RESEND_FROM_EMAIL Worker variable.";
+  if (!validResendSender(env.RESEND_FROM_EMAIL)) {
+    return "Set RESEND_FROM_EMAIL to a verified email address, optionally formatted as Track Your Parcel <alerts@your-domain>.";
+  }
   if (!recipients.length) return "Email is not configured: add at least one admin recipient in dashboard settings.";
   return "";
+}
+
+function whatsappProviderConfigurationIssue(env) {
+  if (!env.WHATSAPP_ACCESS_TOKEN) return "WhatsApp is not configured: set the WHATSAPP_ACCESS_TOKEN Worker secret.";
+  if (!/^\d+$/.test(String(env.WHATSAPP_PHONE_NUMBER_ID || ""))) {
+    return "WhatsApp is not configured: set the WHATSAPP_PHONE_NUMBER_ID Worker variable.";
+  }
+  if (!/^[a-z0-9_]{1,512}$/.test(String(env.WHATSAPP_TEMPLATE_NAME || ""))) {
+    return "WhatsApp is not configured: set the approved WHATSAPP_TEMPLATE_NAME Worker variable.";
+  }
+  if (!/^[a-z]{2,3}_[A-Z]{2}$/.test(String(env.WHATSAPP_TEMPLATE_LANGUAGE || "en_US"))) {
+    return "WhatsApp is not configured: WHATSAPP_TEMPLATE_LANGUAGE must be a language code such as en_US.";
+  }
+  if (!/^v\d+\.\d+$/.test(String(env.WHATSAPP_GRAPH_API_VERSION || "v23.0"))) {
+    return "WhatsApp is not configured: WHATSAPP_GRAPH_API_VERSION must look like v23.0.";
+  }
+  return "";
+}
+
+function whatsappConfigurationIssue(env, recipients) {
+  if (!recipients.length) return "Add at least one admin WhatsApp number in dashboard settings.";
+  return whatsappProviderConfigurationIssue(env);
 }
 
 async function sendEmail(env, recipients, subject, text, attachments = []) {
@@ -695,6 +765,60 @@ async function sendEmail(env, recipients, subject, text, attachments = []) {
   }
   if (errors.length) {
     throw new Error(`${sent} of ${recipients.length} email(s) sent. ${errors.join(" ")}`);
+  }
+  return sent;
+}
+
+async function sendWhatsApp(env, recipients, parameters) {
+  const configurationIssue = whatsappConfigurationIssue(env, recipients);
+  if (configurationIssue) throw new Error(configurationIssue);
+  const version = env.WHATSAPP_GRAPH_API_VERSION || "v23.0";
+  const language = env.WHATSAPP_TEMPLATE_LANGUAGE || "en_US";
+  let sent = 0;
+  const errors = [];
+  for (const recipient of recipients) {
+    let response;
+    try {
+      response = await fetch(
+        `https://graph.facebook.com/${version}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to: recipient.slice(1),
+            type: "template",
+            template: {
+              name: env.WHATSAPP_TEMPLATE_NAME,
+              language: { code: language },
+              components: [{
+                type: "body",
+                parameters: parameters.map((value) => ({
+                  type: "text",
+                  text: String(value || "Not provided").slice(0, 1024),
+                })),
+              }],
+            },
+          }),
+        },
+      );
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Network error contacting Meta.");
+      continue;
+    }
+    if (response.ok) {
+      sent++;
+    } else {
+      const details = await response.text().catch(() => "");
+      errors.push(`Meta returned ${response.status}${details ? `: ${details.slice(0, 300)}` : "."}`);
+    }
+  }
+  if (errors.length) {
+    throw new Error(`${sent} of ${recipients.length} WhatsApp message(s) sent. ${errors.join(" ")}`);
   }
   return sent;
 }
@@ -851,8 +975,7 @@ async function sendDailySummary(env) {
 
 async function sendStatusAlert(env, booking, status, location, time) {
   const category = notificationClass(status);
-  if (!category) return { sent: 0 };
-  const recipients = await notificationRecipients(env);
+  if (!category) return { sent: 0, whatsappSent: 0 };
   const text = [
     `Carrier refresh recorded ${category}.`,
     `Booking: ${booking.booking || ""}`,
@@ -861,13 +984,86 @@ async function sendStatusAlert(env, booking, status, location, time) {
     `Location: ${location || "Not provided"}`,
     `Time: ${time || "Not provided"}`,
   ].join("\n");
-  const sent = await sendEmail(
-    env,
-    recipients,
-    `Delivery ${category}: ${booking.booking || booking.tracking}`,
-    text,
-  );
-  return { sent };
+  const notification = { sent: 0, whatsappSent: 0 };
+  const warnings = [];
+  try {
+    notification.sent = await sendEmail(
+      env,
+      await notificationRecipients(env),
+      `Delivery ${category}: ${booking.booking || booking.tracking}`,
+      text,
+    );
+  } catch (error) {
+    notification.emailWarning = error instanceof Error ? error.message : "Email provider request failed.";
+    warnings.push(`Email: ${notification.emailWarning}`);
+  }
+  try {
+    notification.whatsappSent = await sendWhatsApp(
+      env,
+      await whatsappNotificationRecipients(env),
+      [booking.booking, booking.tracking, status, location, time],
+    );
+  } catch (error) {
+    notification.whatsappWarning = error instanceof Error ? error.message : "WhatsApp provider request failed.";
+    warnings.push(`WhatsApp: ${notification.whatsappWarning}`);
+  }
+  if (warnings.length) notification.warning = warnings.join(" ");
+  return notification;
+}
+
+function validCarrierUpdateInput(input) {
+  return input && Array.isArray(input.events) && input.events.length > 0 && input.events.length <= 100 &&
+    input.events.every((event) =>
+      event && typeof event.status === "string" && event.status.trim() &&
+      event.status.length <= 500 &&
+      (event.location == null || (typeof event.location === "string" && event.location.length <= 500)) &&
+      (event.time == null || (typeof event.time === "string" && event.time.length <= 200))
+    );
+}
+
+async function saveCarrierUpdate(env, id, input, { notifyOnlyOnChange = false } = {}) {
+  const row = await findSheetRow(env, "bookings", "id", id);
+  if (!row) return null;
+  const booking = JSON.parse(row.data);
+  const events = input.events.map((event) => ({
+    status: event.status.trim(),
+    location: typeof event.location === "string" ? event.location.trim() : "",
+    time: typeof event.time === "string" ? event.time.trim() : "",
+    src: "carrier page",
+  }));
+  const newest = events[0];
+  const checkedAt = typeof input.checked_at === "string" && input.checked_at.length <= 100
+    ? input.checked_at
+    : new Date().toISOString();
+  const updated = {
+    ...booking,
+    status: newest.status,
+    location: newest.location,
+    time: newest.time,
+    src: `carrier page, read ${checkedAt}`,
+    history: mergeTimelineHistory(booking.history, events.slice().reverse()),
+    msg: "",
+    updated: Date.now(),
+  };
+  await writeSheetRow(env, "bookings", {
+    ...row,
+    updated: updated.updated,
+    data: JSON.stringify(updated),
+  }, row._row);
+
+  let notification = { sent: 0 };
+  if (!notifyOnlyOnChange || newest.status !== booking.status) {
+    try {
+      notification = await sendStatusAlert(
+        env, updated, newest.status, newest.location, newest.time,
+      );
+    } catch (error) {
+      const warning = error instanceof Error ? error.message : "Email provider request failed.";
+      console.error("Carrier status alert delivery failed:", warning);
+      notification = { sent: 0, warning };
+    }
+  }
+  return { booking: updated, notification };
 }
 
 async function saveGatepass(env, input) {
@@ -901,13 +1097,14 @@ async function saveGatepass(env, input) {
       weight_kg: item.weight_kg,
     })),
   };
-  const gatepassData = JSON.stringify(gatepass);
   const existingGatepass = await findSheetRow(
     env,
     "gatepasses",
     "id",
     gatepass.gatepass_number,
   );
+  gatepass.uploaded_at = Number(existingGatepass && existingGatepass.created) || now;
+  const gatepassData = JSON.stringify(gatepass);
   await writeSheetRow(env, "gatepasses", {
     id: gatepass.gatepass_number,
     gatepass_number: gatepass.gatepass_number,
@@ -962,7 +1159,44 @@ export default {
     }
 
     try {
+      const automationRequest = url.pathname.startsWith("/api/automation/");
+      if (automationRequest && !hasTrackerServiceAuth(request, env)) {
+        return json({ error: "Background tracking service is not authorized." }, 401);
+      }
+
       await ensureSheetsSchema(env);
+
+      if (automationRequest) {
+        if (url.pathname === "/api/automation/bookings") {
+          if (request.method !== "GET") return json({ error: "Method not allowed." }, 405);
+          const bookings = (await sheetRows(env, "bookings"))
+            .map((row) => JSON.parse(row.data))
+            .filter((booking) =>
+              booking.tracking && booking.carrier && !terminalDeliveryStatus(booking.status)
+            )
+            .map(({ id, booking, tracking, carrier, link }) => ({
+              id, booking, tracking, carrier, link: link || "",
+            }));
+          return json(bookings);
+        }
+
+        const autoUpdateMatch = url.pathname.match(/^\/api\/automation\/bookings\/([^/]+)\/carrier-update$/);
+        if (autoUpdateMatch) {
+          if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+          const input = await request.json().catch(() => null);
+          if (!validCarrierUpdateInput(input)) {
+            return json({ error: "The carrier refresh did not contain valid status events." }, 400);
+          }
+          const result = await saveCarrierUpdate(
+            env, decodeURIComponent(autoUpdateMatch[1]), input, { notifyOnlyOnChange: true },
+          );
+          return result
+            ? json(result)
+            : json({ error: "Delivery not found." }, 404);
+        }
+
+        return json({ error: "Not found." }, 404);
+      }
 
       if (url.pathname === "/api/login") {
         return request.method === "POST"
@@ -1005,8 +1239,10 @@ export default {
         if (request.method === "GET") {
           return json({
             recipients: await notificationRecipients(env),
-            senderConfigured: Boolean(env.RESEND_FROM_EMAIL),
+            whatsappRecipients: await whatsappNotificationRecipients(env),
+            senderConfigured: validResendSender(env.RESEND_FROM_EMAIL),
             providerKeyConfigured: Boolean(env.RESEND_API_KEY),
+            whatsappConfigured: !whatsappProviderConfigurationIssue(env),
           });
         }
         if (request.method !== "PUT") return json({ error: "Method not allowed." }, 405);
@@ -1015,17 +1251,69 @@ export default {
         if (!recipients) {
           return json({ error: "Enter up to 10 valid admin email addresses." }, 400);
         }
+        const includesWhatsAppRecipients = input &&
+          Object.prototype.hasOwnProperty.call(input, "whatsappRecipients");
+        const nextWhatsAppRecipients = includesWhatsAppRecipients
+          ? validPhoneRecipients(input.whatsappRecipients)
+          : await whatsappNotificationRecipients(env);
+        if (!nextWhatsAppRecipients) {
+          return json({ error: "Enter up to 10 WhatsApp admin numbers in E.164 format, such as +14155552671." }, 400);
+        }
         const setting = await findSheetRow(env, "app_settings", "key", EMAIL_SETTINGS_KEY);
         await writeSheetRow(env, "app_settings", {
           key: EMAIL_SETTINGS_KEY,
           value: JSON.stringify(recipients),
           updated_at: Date.now(),
         }, setting && setting._row);
+        if (includesWhatsAppRecipients) {
+          const whatsappSetting = await findSheetRow(env, "app_settings", "key", WHATSAPP_SETTINGS_KEY);
+          await writeSheetRow(env, "app_settings", {
+            key: WHATSAPP_SETTINGS_KEY,
+            value: JSON.stringify(nextWhatsAppRecipients),
+            updated_at: Date.now(),
+          }, whatsappSetting && whatsappSetting._row);
+        }
         return json({
           recipients,
-          senderConfigured: Boolean(env.RESEND_FROM_EMAIL),
+          whatsappRecipients: nextWhatsAppRecipients,
+          senderConfigured: validResendSender(env.RESEND_FROM_EMAIL),
           providerKeyConfigured: Boolean(env.RESEND_API_KEY),
+          whatsappConfigured: !whatsappProviderConfigurationIssue(env),
         });
+      }
+
+      if (url.pathname === "/api/settings/notifications/test") {
+        if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+        try {
+          const recipients = await notificationRecipients(env);
+          const sent = await sendEmail(
+            env,
+            recipients,
+            "Tracking Bot test email",
+            "This test confirms that Tracking Bot can send email alerts to the configured admin recipients.",
+          );
+          return json({ sent });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Email provider request failed.";
+          console.error("Email notification test failed:", message);
+          return json({ error: message }, 502);
+        }
+      }
+
+      if (url.pathname === "/api/settings/notifications/test-whatsapp") {
+        if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+        try {
+          const sent = await sendWhatsApp(
+            env,
+            await whatsappNotificationRecipients(env),
+            ["Tracking Bot test", "TEST-TRACKING", "Test alert", "Configuration check", "Now"],
+          );
+          return json({ sent });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "WhatsApp provider request failed.";
+          console.error("WhatsApp notification test failed:", message);
+          return json({ error: message }, 502);
+        }
       }
 
       if (url.pathname === "/api/bookings" && request.method === "GET") {
@@ -1086,7 +1374,11 @@ export default {
       if (url.pathname === "/api/gatepasses" && request.method === "GET") {
         const rows = await sheetRows(env, "gatepasses");
         rows.sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at)));
-        return json(rows.map((row) => JSON.parse(row.data)));
+        return json(rows.map((row) => {
+          const gatepass = JSON.parse(row.data);
+          gatepass.uploaded_at = Number(gatepass.uploaded_at) || Number(row.created) || null;
+          return gatepass;
+        }));
       }
 
       if (url.pathname === "/api/gatepasses" && request.method === "POST") {
@@ -1099,57 +1391,12 @@ export default {
 
       const carrierUpdateMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)\/carrier-update$/);
       if (carrierUpdateMatch && request.method === "POST") {
-        const id = decodeURIComponent(carrierUpdateMatch[1]);
         const input = await request.json().catch(() => null);
-        if (!input || !Array.isArray(input.events) || !input.events.length || input.events.length > 100 ||
-            input.events.some((event) =>
-              !event || typeof event.status !== "string" || !event.status.trim() ||
-              event.status.length > 500 ||
-              (event.location != null && (typeof event.location !== "string" || event.location.length > 500)) ||
-              (event.time != null && (typeof event.time !== "string" || event.time.length > 200))
-            )) {
+        if (!validCarrierUpdateInput(input)) {
           return json({ error: "The carrier refresh did not contain valid status events." }, 400);
         }
-        const row = await findSheetRow(env, "bookings", "id", id);
-        if (!row) return json({ error: "Delivery not found." }, 404);
-        const booking = JSON.parse(row.data);
-        const events = input.events.map((event) => ({
-          status: event.status.trim(),
-          location: typeof event.location === "string" ? event.location.trim() : "",
-          time: typeof event.time === "string" ? event.time.trim() : "",
-          src: "carrier page",
-        }));
-        const newest = events[0];
-        const checkedAt = typeof input.checked_at === "string" && input.checked_at.length <= 100
-          ? input.checked_at
-          : new Date().toISOString();
-        const updated = {
-          ...booking,
-          status: newest.status,
-          location: newest.location,
-          time: newest.time,
-          src: `carrier page, read ${checkedAt}`,
-          history: mergeTimelineHistory(booking.history, events.slice().reverse()),
-          msg: "",
-          updated: Date.now(),
-        };
-        const data = JSON.stringify(updated);
-        await writeSheetRow(env, "bookings", {
-          ...row,
-          updated: updated.updated,
-          data,
-        }, row._row);
-        let notification = { sent: 0 };
-        try {
-          notification = await sendStatusAlert(
-            env, updated, newest.status, newest.location, newest.time,
-          );
-        } catch (error) {
-          const warning = error instanceof Error ? error.message : "Email provider request failed.";
-          console.error("Carrier status alert delivery failed:", warning);
-          notification = { sent: 0, warning };
-        }
-        return json({ booking: updated, notification });
+        const result = await saveCarrierUpdate(env, decodeURIComponent(carrierUpdateMatch[1]), input);
+        return result ? json(result) : json({ error: "Delivery not found." }, 404);
       }
 
       const deleteMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)$/);
@@ -1181,4 +1428,12 @@ export default {
   },
 };
 
-export { emailConfigurationIssue, makePdf, mergeTimelineHistory, notificationClass, parseGatepassPdf };
+export {
+  emailConfigurationIssue,
+  makePdf,
+  mergeTimelineHistory,
+  notificationClass,
+  parseGatepassPdf,
+  sendEmail,
+  sendWhatsApp,
+};

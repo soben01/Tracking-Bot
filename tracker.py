@@ -1,12 +1,14 @@
 """Read carrier tracking pages and Office Copy gate passes locally."""
 import csv, datetime, io, json, os, re, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading, time
 import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfminer.pdfparser import PDFSyntaxError
 from playwright.sync_api import sync_playwright
-from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
@@ -280,9 +282,121 @@ def run_csv(path):
     json.dump(out, open("results.json","w",encoding="utf-8"), ensure_ascii=False, indent=1)
     print("Wrote results.json")
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, file, code, message, headers, new_url):
+        return None
+
+def auto_track_configuration():
+    api_url = os.environ.get("TRACKER_API_URL", "").strip().rstrip("/")
+    token = os.environ.get("TRACKER_SERVICE_TOKEN", "").strip()
+    if not api_url and not token:
+        return None
+    if not api_url or len(token) < 32:
+        raise ValueError("Set TRACKER_API_URL and a TRACKER_SERVICE_TOKEN of at least 32 characters.")
+    parsed = urlsplit(api_url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("TRACKER_API_URL must be an HTTPS origin without a path, query, or fragment.")
+    try:
+        interval = int(os.environ.get("TRACKER_AUTO_READ_MINUTES", "15"))
+    except ValueError as error:
+        raise ValueError("TRACKER_AUTO_READ_MINUTES must be a whole number from 15 to 1440.") from error
+    if not 15 <= interval <= 1440:
+        raise ValueError("TRACKER_AUTO_READ_MINUTES must be from 15 to 1440.")
+    return api_url, token, interval
+
+def background_api_request(api_url, token, path, body=None):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    request = Request(
+        api_url + path,
+        data=data,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/json",
+            **({"Content-Type": "application/json"} if data is not None else {}),
+        },
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        with build_opener(_NoRedirect).open(request, timeout=30) as response:
+            payload = response.read(4 * 1024 * 1024 + 1)
+    except HTTPError as error:
+        raise RuntimeError(f"Background tracking API returned HTTP {error.code}.") from error
+    except URLError as error:
+        raise RuntimeError(f"Background tracking API is unreachable: {error.reason}") from error
+    if len(payload) > 4 * 1024 * 1024:
+        raise RuntimeError("Background tracking API response exceeded 4 MB.")
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("Background tracking API returned invalid JSON.") from error
+
+def run_background_tracking(api_url, token):
+    bookings = background_api_request(api_url, token, "/api/automation/bookings")
+    if not isinstance(bookings, list):
+        raise RuntimeError("Background tracking API returned an invalid delivery list.")
+    if not bookings:
+        print("Background tracking: no active deliveries to read.")
+        return
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            for record in bookings:
+                if not isinstance(record, dict) or not record.get("id") or not record.get("tracking") or not record.get("carrier"):
+                    print("Background tracking skipped an incomplete delivery record.")
+                    continue
+                if not record.get("link") and not URLS.get(record["carrier"]):
+                    print(f"Background tracking skipped {record.get('booking', record['id'])}: no carrier link is configured.")
+                    continue
+                result = track_one(page, record)
+                if not result.get("events"):
+                    print(f"Background tracking could not update {record.get('booking', record['id'])}: {result.get('error', 'No events found')}")
+                    continue
+                update_path = "/api/automation/bookings/" + quote(record["id"], safe="") + "/carrier-update"
+                try:
+                    saved = background_api_request(api_url, token, update_path, {
+                        "events": result["events"],
+                        "checked_at": result.get("checked_at", now()),
+                    })
+                except Exception as error:
+                    print(f"Background tracking could not save {record.get('booking', record['id'])}: {error}")
+                    continue
+                print(f"Background tracking updated {record.get('booking', record['id'])}: {result['events'][0]['status']}")
+                notification = saved.get("notification", {}) if isinstance(saved, dict) else {}
+                if notification.get("emailWarning"):
+                    print(f"Email alert failed for {record.get('booking', record['id'])}: {notification['emailWarning']}")
+                elif notification.get("sent"):
+                    print(f"Email alert sent to {notification['sent']} admin recipient(s).")
+                if notification.get("whatsappWarning"):
+                    print(f"WhatsApp alert failed for {record.get('booking', record['id'])}: {notification['whatsappWarning']}")
+                elif notification.get("whatsappSent"):
+                    print(f"WhatsApp alert sent to {notification['whatsappSent']} admin number(s).")
+        finally:
+            browser.close()
+
+def background_tracking_loop(api_url, token, interval):
+    while True:
+        try:
+            run_background_tracking(api_url, token)
+        except Exception as error:
+            print(f"Background tracking cycle failed: {type(error).__name__}: {error}")
+        time.sleep(interval * 60)
+
 def serve(port=8765):
+    auto_config = auto_track_configuration()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True); page = browser.new_page()
+        if auto_config:
+            api_url, token, interval = auto_config
+            threading.Thread(
+                target=background_tracking_loop,
+                args=(api_url, token, interval),
+                name="background-carrier-tracking",
+                daemon=True,
+            ).start()
+            print(f"Background carrier tracking enabled; checks repeat every {interval} minutes.")
+        else:
+            print("Background carrier tracking is disabled; set TRACKER_API_URL and TRACKER_SERVICE_TOKEN to enable it.")
         class H(BaseHTTPRequestHandler):
             def cors(self):
                 origin = self.headers.get("Origin")

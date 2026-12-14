@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import {
+import worker, {
   emailConfigurationIssue,
   makePdf,
   mergeTimelineHistory,
   notificationClass,
   parseGatepassPdf,
+  sendEmail,
+  sendWhatsApp,
 } from "../src/worker.js";
 
 function officeCopyPdf() {
@@ -109,13 +111,93 @@ test("reports missing email configuration without making a provider request", ()
     /RESEND_FROM_EMAIL/,
   );
   assert.match(
-    emailConfigurationIssue({ RESEND_API_KEY: "configured", RESEND_FROM_EMAIL: "configured-sender" }, []),
+    emailConfigurationIssue({
+      RESEND_API_KEY: "configured",
+      RESEND_FROM_EMAIL: "Track Your Parcel <alerts@example.com>",
+    }, []),
     /admin recipient/,
   );
   assert.equal(
-    emailConfigurationIssue({ RESEND_API_KEY: "configured", RESEND_FROM_EMAIL: "configured-sender" }, recipients),
+    emailConfigurationIssue({
+      RESEND_API_KEY: "configured",
+      RESEND_FROM_EMAIL: "Track Your Parcel <alerts@example.com>",
+    }, recipients),
     "",
   );
+  assert.match(
+    emailConfigurationIssue({
+      RESEND_API_KEY: "configured",
+      RESEND_FROM_EMAIL: "Track Your Parcel",
+    }, recipients),
+    /verified email address/,
+  );
+});
+
+test("sends email alerts using a verified Resend sender address", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl;
+  let requestOptions;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestOptions = options;
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const sent = await sendEmail({
+      RESEND_API_KEY: "resend-token",
+      RESEND_FROM_EMAIL: "Track Your Parcel <alerts@example.com>",
+    }, ["admin@example.com"], "Delivery Delivered", "Delivery status");
+    assert.equal(sent, 1);
+    assert.equal(requestUrl, "https://api.resend.com/emails");
+    assert.equal(requestOptions.headers.authorization, "Bearer resend-token");
+    assert.deepEqual(JSON.parse(requestOptions.body).from, "Track Your Parcel <alerts@example.com>");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("sends WhatsApp alerts through Meta using the configured approved template", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl;
+  let requestOptions;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = url;
+    requestOptions = options;
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const sent = await sendWhatsApp({
+      WHATSAPP_ACCESS_TOKEN: "meta-token",
+      WHATSAPP_PHONE_NUMBER_ID: "123456789",
+      WHATSAPP_TEMPLATE_NAME: "tracking_status_alert",
+    }, ["+14155552671"], ["BOOKING1", "TRACK123", "Delivered", "Hub", "10:00"]);
+    assert.equal(sent, 1);
+    assert.equal(requestUrl, "https://graph.facebook.com/v23.0/123456789/messages");
+    assert.equal(requestOptions.headers.authorization, "Bearer meta-token");
+    const payload = JSON.parse(requestOptions.body);
+    assert.equal(payload.to, "14155552671");
+    assert.equal(payload.template.name, "tracking_status_alert");
+    assert.deepEqual(
+      payload.template.components[0].parameters.map((parameter) => parameter.text),
+      ["BOOKING1", "TRACK123", "Delivered", "Hub", "10:00"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("requires a configured service token for background tracking endpoints", async () => {
+  const request = new Request("https://tracking.example/api/automation/bookings");
+  const missingSecret = await worker.fetch(request, {});
+  assert.equal(missingSecret.status, 401);
+
+  const wrongToken = await worker.fetch(
+    new Request("https://tracking.example/api/automation/bookings", {
+      headers: { authorization: `Bearer ${"x".repeat(32)}` },
+    }),
+    { TRACKER_SERVICE_TOKEN: "y".repeat(32) },
+  );
+  assert.equal(wrongToken.status, 401);
 });
 
 test("generates a readable PDF document for the daily attachment", async () => {

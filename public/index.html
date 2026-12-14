@@ -104,6 +104,8 @@ button:disabled{opacity:.6;cursor:wait}
 .toolbar input{flex:1;min-width:100px}
 .tag{font-size:11px;padding:3px 9px;border-radius:99px;border:1px solid var(--bd);white-space:nowrap;font-weight:650}
 .status-delivered{color:var(--ok)}.status-exception,.status-rto,.status-missed{color:var(--er)}.status-transit,.status-out{color:var(--wn)}.status-pending{color:var(--mut)}
+.delivery-countdown{display:block;color:var(--mut);font-size:11px;margin-top:3px}
+.delivery-countdown.due-soon{color:var(--wn);font-weight:650}.delivery-countdown.overdue{color:var(--er);font-weight:650}.delivery-countdown.delivered{color:var(--ok);font-weight:650}
 .mut{color:var(--mut);font-size:12px}
 .note{font-size:11px;color:var(--mut);margin-top:9px}
 .gatepass{padding:10px 0;border-top:1px solid var(--bd)}
@@ -208,11 +210,13 @@ a{color:var(--ac)}
  <div class="section-heading"><div><h2>Settings</h2><p class="sub">Configure notifications, reader access, and account security.</p></div></div>
  <div class="settings-grid">
   <section class="c">
-   <h2>Email notifications</h2>
-   <p class="mut">Admin recipients only. Alerts are sent on each carrier refresh recording Delivered, Missed, RTO, or Exception. The daily PDF uses the latest saved data and does not run a carrier scan.</p>
+   <h2>Email and WhatsApp notifications</h2>
+   <p class="mut">Alerts go only to admin contacts and cover Delivered, Missed, RTO, and Exception. Email uses Resend; WhatsApp uses a Meta-approved message template.</p>
    <label for="notificationRecipients">Admin email addresses (one per line)</label>
    <textarea id="notificationRecipients" autocomplete="off" placeholder="Enter an admin recipient address"></textarea>
-   <div class="row"><button class="p" id="saveNotificationSettings" type="button">Save email settings</button></div>
+   <label for="whatsappRecipients">Admin WhatsApp numbers in E.164 format (one per line)</label>
+   <textarea id="whatsappRecipients" autocomplete="off" placeholder="+14155552671"></textarea>
+   <div class="row"><button class="p" id="saveNotificationSettings" type="button">Save notification settings</button><button id="testEmailNotifications" type="button">Send test email</button><button id="testWhatsappNotifications" type="button">Send test WhatsApp</button></div>
    <div class="connection-status" id="notificationSettingsStatus" role="status" aria-live="polite"></div>
   </section>
   <section class="c">
@@ -315,6 +319,38 @@ function dueLabel(value){
  const date=new Date(value+"T00:00:00");
  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(undefined,{day:"2-digit",month:"short",year:"numeric"}).format(date);
 }
+function dueCountdown(row){
+ if(bucket(row)==="delivered")return{label:"Delivered",state:"delivered"};
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(row.deliveryDue||""));
+ if(!match)return null;
+ const [,yearText,monthText,dayText]=match,year=Number(yearText),month=Number(monthText),day=Number(dayText);
+ const due=Date.UTC(year,month-1,day),dueDate=new Date(due);
+ if(dueDate.getUTCFullYear()!==year||dueDate.getUTCMonth()!==month-1||dueDate.getUTCDate()!==day)return null;
+ const today=new Date(),todayUtc=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());
+ const days=Math.round((due-todayUtc)/86400000);
+ if(days<0)return{label:`${Math.abs(days)} day${days===-1?"":"s"} overdue`,state:"overdue"};
+ if(days===0)return{label:"Due today",state:"due-soon"};
+ if(days===1)return{label:"1 day left",state:"due-soon"};
+ return{label:`${days} days left`,state:""};
+}
+function countdownMarkup(row){
+ const countdown=dueCountdown(row);
+ return countdown?`<small class="delivery-countdown ${countdown.state}" data-countdown-id="${esc(row.id)}">${esc(countdown.label)}</small>`:"";
+}
+function refreshCountdowns(){
+ document.querySelectorAll("[data-countdown-id]").forEach(element=>{
+  const row=rows.find(item=>item.id===element.dataset.countdownId),countdown=row&&dueCountdown(row);
+  if(!countdown){element.remove();return}
+  element.textContent=countdown.label;
+  element.className=`delivery-countdown ${countdown.state}`;
+ });
+}
+function uploadedDateLabel(value){
+ const timestamp=Number(value);
+ return Number.isFinite(timestamp)&&timestamp>0
+  ?new Intl.DateTimeFormat(undefined,{timeZone:"Asia/Kathmandu",day:"2-digit",month:"short",year:"numeric"}).format(new Date(timestamp))
+  :"Not recorded";
+}
 function bucket(r){
  const s=String(r.status||"Pending").toLowerCase();
  if(/\brto\b|return to sender|returned to sender|return to origin|returning to sender/.test(s))return"rto";
@@ -355,7 +391,7 @@ function renderDashboardRecent(){
    const expanded=expandedRecentId===row.id,history=Array.isArray(row.history)?row.history:[];
    return `<tr class="recent-shipment" data-recent-row="${esc(row.id)}">
     <td><button type="button" class="recent-toggle" aria-expanded="${expanded}" data-toggle-recent="${esc(row.id)}"><strong>${esc(row.booking)}</strong><small>${esc(row.receiver||"Receiver not set")}</small></button></td>
-    <td>${esc(row.sn||"—")}</td><td>${esc(row.country||"—")}</td><td>${esc(dueLabel(row.deliveryDue))}</td>
+    <td>${esc(row.sn||"—")}</td><td>${esc(row.country||"—")}</td><td>${esc(dueLabel(row.deliveryDue))}${countdownMarkup(row)}</td>
     <td>${esc(row.tracking||"Not assigned")}</td><td>${esc(carrierName(row.carrier))}</td>
     <td><span class="tag status-${bucket(row)}">${esc(row.status||"Pending")}</span></td>
     <td><button type="button" class="table-open" data-open-delivery="${esc(row.id)}">Open</button></td>
@@ -399,7 +435,7 @@ function renderList(){
     <td><strong>${esc(r.booking)}</strong><small>${esc(r.receiver||"Receiver not set")}</small></td>
     <td><input aria-label="SN for ${esc(r.booking)}" data-delivery-sn value="${esc(r.sn||"")}" placeholder="SN"></td>
     <td><input aria-label="Country for ${esc(r.booking)}" data-delivery-country value="${esc(r.country||"")}" placeholder="Country"></td>
-    <td><input type="date" aria-label="Delivery due for ${esc(r.booking)}" data-delivery-due value="${esc(r.deliveryDue||"")}"></td>
+    <td><input type="date" aria-label="Delivery due for ${esc(r.booking)}" data-delivery-due value="${esc(r.deliveryDue||"")}">${countdownMarkup(r)}</td>
     <td><input aria-label="Delivery number for ${esc(r.booking)}" data-delivery-number value="${esc(r.tracking||"")}" placeholder="Delivery number"><div data-custom-link-slot>${customLinkField(r)}</div></td>
     <td><select aria-label="Delivery agent for ${esc(r.booking)}" data-delivery-agent>${carrierOptions(r.carrier)}</select></td>
     <td><span class="tag status-${bucket(r)}">${esc(r.status||"Pending")}</span>${r.location?`<small>${esc(r.location)}</small>`:""}${r.time?`<small>${esc(r.time)}</small>`:""}</td>
@@ -451,7 +487,8 @@ function renderGatepasses(){
  el.innerHTML=`<div class="card-head"><div><h2>Imported Office Copies</h2><div class="mut">${gatepasses.length} gate pass${gatepasses.length===1?"":"es"} stored in Google Sheets.</div></div></div>
   ${gatepasses.slice().sort((a,b)=>String(b.issued_at).localeCompare(String(a.issued_at))).map(g=>
    `<article class="gatepass"><div class="card-head"><div><strong>${esc(g.gatepass_number)}</strong><div class="mut">${esc(g.origin_hub||"Origin not listed")} → ${esc(g.destination||"Destination not listed")}</div></div><span class="tag">${esc(g.status||"Imported")}</span></div>
-    <div class="mut">${(g.manifest||[]).length} manifest rows · ${Number(g.total_parcels)||0} parcels · ${Number(g.total_weight_kg)||0} kg · ${esc(g.issued_at||"Date not listed")}</div></article>`
+    <div class="mut">${(g.manifest||[]).length} manifest rows · ${Number(g.total_parcels)||0} parcels · ${Number(g.total_weight_kg)||0} kg</div>
+    <div class="mut">Gate-pass date: ${esc(g.issued_at||"Date not listed")} · Uploaded: ${esc(uploadedDateLabel(g.uploaded_at))}</div></article>`
   ).join("")}`;
 }
 async function loadData(){
@@ -459,14 +496,16 @@ async function loadData(){
   const [bookings,passes,settings]=await Promise.all([
    api("/api/bookings"),api("/api/gatepasses"),api("/api/settings/notifications")
   ]);
-  if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("Google Sheets returned an invalid response.");
+  if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients)||!Array.isArray(settings.whatsappRecipients))throw new Error("Google Sheets returned an invalid response.");
   rows=bookings;gatepasses=passes;
   $("notificationRecipients").value=settings.recipients.join("\n");
+  $("whatsappRecipients").value=settings.whatsappRecipients.join("\n");
   $("notificationSettingsStatus").textContent=
-   `Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
+   `Email: Resend API key ${settings.providerKeyConfigured?"configured":"not configured"}, sender ${settings.senderConfigured?"configured":"not configured"} · WhatsApp: Meta ${settings.whatsappConfigured?"configured":"not configured"}`;
   if(!rows.some(r=>r.id===cur))cur=rows.length?rows[0].id:null;
   $("sheetStatus").textContent="Google Sheets live";
   $("sheetStatus").classList.remove("storage-offline");
+  setInterval(refreshCountdowns,60*1000);
   renderAll();
  }catch(error){
   $("sheetStatus").textContent="Google Sheets unavailable";
@@ -562,9 +601,13 @@ async function applyResult(r,result,carrierRefresh=false,source="carrier page"){
   });
   const saved=response.booking;
   const notification=response.notification||{};
-  saved.msg=notification.warning
-   ?"Status saved, but email alert failed: "+notification.warning
-   :(notification.sent?`Status saved; email alert sent to ${notification.sent} admin recipient(s).`:"");
+  const alertMessages=[];
+  if(notification.emailWarning)alertMessages.push("Email alert failed: "+notification.emailWarning);
+  else if(notification.sent)alertMessages.push(`Email alert sent to ${notification.sent} admin recipient(s).`);
+  if(notification.whatsappWarning)alertMessages.push("WhatsApp alert failed: "+notification.whatsappWarning);
+  else if(notification.whatsappSent)alertMessages.push(`WhatsApp alert sent to ${notification.whatsappSent} admin number(s).`);
+  if(notification.warning&&!notification.emailWarning&&!notification.whatsappWarning)alertMessages.push("Alert delivery failed: "+notification.warning);
+  saved.msg=alertMessages.join(" · ");
   acceptSaved(saved);
   return saved;
  }
@@ -650,14 +693,34 @@ $("checkReader").onclick=async()=>{
 $("saveNotificationSettings").onclick=async()=>{
  const button=$("saveNotificationSettings"),status=$("notificationSettingsStatus");
  const recipients=$("notificationRecipients").value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
+ const whatsappRecipients=$("whatsappRecipients").value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);
  button.disabled=true;status.textContent="Saving admin recipients…";
  try{
   const settings=await api("/api/settings/notifications",{
-   method:"PUT",body:JSON.stringify({recipients})
+   method:"PUT",body:JSON.stringify({recipients,whatsappRecipients})
   });
   $("notificationRecipients").value=settings.recipients.join("\n");
-  status.textContent=`Saved ${settings.recipients.length} admin recipient(s). Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
+  $("whatsappRecipients").value=settings.whatsappRecipients.join("\n");
+  status.textContent=`Saved ${settings.recipients.length} email and ${settings.whatsappRecipients.length} WhatsApp admin recipient(s). Email: ${settings.providerKeyConfigured&&settings.senderConfigured?"configured":"not configured"} · WhatsApp: ${settings.whatsappConfigured?"configured":"not configured"}`;
  }catch(error){status.textContent=error.message||"Could not save email settings."}
+ finally{button.disabled=false}
+};
+$("testEmailNotifications").onclick=async()=>{
+ const button=$("testEmailNotifications"),status=$("notificationSettingsStatus");
+ button.disabled=true;status.textContent="Sending a test email to configured admin recipients…";
+ try{
+  const result=await api("/api/settings/notifications/test",{method:"POST",body:"{}"});
+  status.textContent=`Test email sent to ${result.sent} admin recipient(s).`;
+ }catch(error){status.textContent="Email test failed: "+(error.message||"Could not reach the email provider.")}
+ finally{button.disabled=false}
+};
+$("testWhatsappNotifications").onclick=async()=>{
+ const button=$("testWhatsappNotifications"),status=$("notificationSettingsStatus");
+ button.disabled=true;status.textContent="Sending a test WhatsApp message to configured admin numbers…";
+ try{
+  const result=await api("/api/settings/notifications/test-whatsapp",{method:"POST",body:"{}"});
+  status.textContent=`Test WhatsApp sent to ${result.sent} admin number(s).`;
+ }catch(error){status.textContent="WhatsApp test failed: "+(error.message||"Could not reach Meta.")}
  finally{button.disabled=false}
 };
 $("uploadGatepass").onclick=async()=>{
@@ -698,12 +761,12 @@ $("all").onclick=async()=>{
   const record=ready[i];io.textContent=`Reading ${i+1} of ${ready.length}…`;
   try{
    const saved=await applyResult(record,await callReader("/track",{booking:record.booking,tracking:record.tracking,carrier:record.carrier,link:linkFor(record)||""}),true);
-   if(saved.msg&&saved.msg.startsWith("Status saved, but email alert failed:"))alertWarnings.push(`${record.booking}: ${saved.msg}`);
+   if(saved.msg&&/alert failed:/i.test(saved.msg))alertWarnings.push(`${record.booking}: ${saved.msg}`);
    updated++;
   }
   catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===NOREADER)break}
  }
- if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}${alertWarnings.length?"; email warning: "+alertWarnings[0]:""}`;
+ if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}${alertWarnings.length?"; alert warning: "+alertWarnings[0]:""}`;
 };
 $("imp").onclick=()=>$("imf").click();
 $("imf").onchange=async event=>{
