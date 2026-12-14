@@ -67,14 +67,14 @@ $env:TRACKER_ORIGIN = "https://tracking.sobinupreti.com.np"
 python tracker.py --serve
 ```
 
-Keep that terminal open while using **Read carrier page with AI** or **Update all**.
+Keep that terminal open while using **Read carrier** or **Update all with AI**.
 The first request may prompt the browser to allow the site to contact localhost.
 The reader opens the carrier's public tracking page and extracts all visible
 scan events into a chronological timeline. Repeated carrier events are
 deduplicated and prior timeline entries are kept across refreshes. If a carrier
 blocks automation or requires a login, open its page yourself and paste the
-tracking text into the booking, then choose **Read update**. The app does not
-invent a status when it cannot verify events.
+tracking text into that delivery's **Updates** row, then choose **Read pasted
+update**. The app does not invent a status when it cannot verify events.
 
 **Save & Track with AI** saves the delivery first, then immediately attempts a
 carrier lookup. **Update all with AI** rechecks assigned deliveries on demand;
@@ -83,7 +83,7 @@ it is not background polling. Keep the local reader running for either action.
 The local Python reader remains responsible for carrier-page reads and AI
 extraction. The dashboard sends those results to the authenticated Worker.
 Carrier refreshes occur only when you initiate tracking (for example **Read
-carrier now**, **Save & Track with AI**, or **Update all with AI**).
+carrier**, **Save & Track with AI**, or **Update all with AI**).
 
 ## Import a gate pass from any device
 
@@ -99,12 +99,13 @@ Only extracted structured gate-pass and manifest fields are saved to Google
 Sheets; the original PDF is not stored.
 
 Manifest entries appear as pending deliveries. Add each carrier delivery
-number and delivery agent in the shipment panel; saving an assignment starts
-the AI lookup and records verified events in Google Sheets.
+number and choose its delivery agent directly in the full-width Deliveries
+table; saving an assignment starts the AI lookup and records verified events in
+Google Sheets.
 
 Delivery records can also include an SN, country, and delivery due date. The
-shipment panel shows the carrier status and complete timeline without opening
-an editing form; use **Edit details** to update delivery fields inline.
+Deliveries table keeps assignment fields editable in each row. Expand
+**Updates** on a row to see its tracking timeline or paste carrier text.
 
 ## Admin email notifications
 
