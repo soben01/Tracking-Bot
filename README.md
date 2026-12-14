@@ -102,6 +102,10 @@ Manifest entries appear as pending deliveries. Add each carrier delivery
 number and delivery agent in the shipment panel; saving an assignment starts
 the AI lookup and records verified events in Google Sheets.
 
+Delivery records can also include an SN, country, and delivery due date. The
+shipment panel shows the carrier status and complete timeline without opening
+an editing form; use **Edit details** to update delivery fields inline.
+
 ## Admin email notifications
 
 Email is sent only to admin-configured addresses. Sign in and use **Email
