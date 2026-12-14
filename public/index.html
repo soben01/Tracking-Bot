@@ -46,6 +46,10 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .data-table{width:100%;border-collapse:collapse;min-width:1000px;text-align:left}
 .data-table th,.data-table td{padding:12px 14px;border-bottom:1px solid var(--bd);vertical-align:middle}
 .data-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;white-space:nowrap}
+.recent-table{min-width:1280px;table-layout:fixed}
+.recent-table th{white-space:normal}
+.recent-table th small{display:block;color:var(--mut);font-size:10px;font-weight:500;margin-top:3px}
+.recent-table td:nth-child(3){overflow-wrap:anywhere}
 .data-table tbody tr:last-child td{border-bottom:0}
 .data-table td strong{display:block}.data-table td small{display:block;color:var(--mut);margin-top:3px}
 .data-table tr.recent-shipment{cursor:pointer}
@@ -407,14 +411,17 @@ function renderDashboardRecent(){
  const el=$("dashboardRecent");
  const recent=rows.slice().sort((a,b)=>(Number(b.updated)||Number(b.created)||0)-(Number(a.updated)||Number(a.created)||0)).slice(0,8);
  if(!recent.length){el.innerHTML='<div class="empty">No shipments yet. Add one from Operations.</div>';return}
- el.innerHTML=`<div class="table-wrap"><table class="data-table">
-  <thead><tr><th>AWB / Receiver</th><th>SN</th><th>Country</th><th>Delivery due</th><th>Delivery number</th><th>Delivery agent</th><th>Status</th><th></th></tr></thead>
-  <tbody>${recent.map(row=>{
+ el.innerHTML=`<div class="table-wrap"><table class="data-table recent-table">
+  <colgroup><col style="width:55px"><col style="width:200px"><col style="width:300px"><col style="width:170px"><col style="width:170px"><col style="width:160px"><col style="width:135px"><col style="width:90px"></colgroup>
+  <thead><tr><th>S.N.</th><th>AWB / Receiver</th><th>Delivery Address<small>From gate pass</small></th><th>Delivery Number</th><th>Delivery Agent</th><th>Delivery Due</th><th>Status</th><th></th></tr></thead>
+  <tbody>${recent.map((row,index)=>{
    const expanded=expandedRecentId===row.id,history=Array.isArray(row.history)?row.history:[];
    return `<tr class="recent-shipment" data-recent-row="${esc(row.id)}">
+    <td>${index+1}</td>
     <td><button type="button" class="recent-toggle" aria-expanded="${expanded}" data-toggle-recent="${esc(row.id)}"><strong>${esc(row.booking)}</strong><small>${esc(row.receiver||"Receiver not set")}</small></button></td>
-    <td>${esc(row.sn||"—")}</td><td>${esc(row.country||"—")}</td><td>${esc(dueLabel(row.deliveryDue))}${countdownMarkup(row)}</td>
+    <td>${esc(row.address||"Address not available")}</td>
     <td>${esc(row.tracking||"Not assigned")}</td><td>${esc(carrierName(row.carrier))}</td>
+    <td>${esc(dueLabel(row.deliveryDue))}${countdownMarkup(row)}</td>
     <td><span class="tag status-${bucket(row)}">${esc(row.status||"Pending")}</span></td>
     <td><button type="button" class="table-open" data-open-delivery="${esc(row.id)}">Open</button></td>
    </tr>${expanded?`<tr class="recent-detail"><td colspan="8"><div class="card-head"><div><strong>Tracking updates</strong><div class="mut">${history.length} saved event${history.length===1?"":"s"} · oldest to newest</div></div></div>
