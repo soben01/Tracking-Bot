@@ -69,11 +69,12 @@ python tracker.py --serve
 
 Keep that terminal open while using **Read carrier page with AI** or **Update all**.
 The first request may prompt the browser to allow the site to contact localhost.
-The reader opens the carrier's public tracking page, extracts visible events,
-and displays them in the booking timeline. If a carrier blocks automation or
-requires a login, open its page yourself, paste the tracking text into the
-booking, and choose **Read update**. The app does not invent a status when it
-cannot verify events.
+The reader opens the carrier's public tracking page and extracts all visible
+scan events into a chronological timeline. Repeated carrier events are
+deduplicated and prior timeline entries are kept across refreshes. If a carrier
+blocks automation or requires a login, open its page yourself and paste the
+tracking text into the booking, then choose **Read update**. The app does not
+invent a status when it cannot verify events.
 
 **Save & Track with AI** saves the delivery first, then immediately attempts a
 carrier lookup. **Update all with AI** rechecks assigned deliveries on demand;

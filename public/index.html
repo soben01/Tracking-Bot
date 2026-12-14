@@ -11,14 +11,18 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.w{max-width:1380px;margin:0 auto;padding:26px 22px 48px}
-.topbar{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}
-h1{font-size:26px;letter-spacing:-.03em;margin:0 0 3px}.sub{color:var(--mut);margin:0;font-size:13px}
+.w{max-width:1500px;margin:0 auto;padding:0 22px 48px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:18px;margin:0 -22px 0;padding:16px 22px;background:var(--card);border-bottom:1px solid var(--bd)}
+.brand-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:25px;letter-spacing:-.03em;margin:0}.sub{color:var(--mut);margin:4px 0 0;font-size:13px}
 h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .account{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .connection-status{font-size:12px;color:var(--mut);margin-top:5px}
-.section-nav{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px}
-.section-nav button{min-width:112px}
+.storage-badge{display:inline-flex;align-items:center;gap:7px;border-radius:99px;background:color-mix(in srgb,var(--ok) 12%,var(--card));color:var(--ok);font-size:12px;font-weight:650;padding:7px 11px}
+.storage-badge.storage-offline{background:color-mix(in srgb,var(--er) 12%,var(--card));color:var(--er)}
+.storage-badge::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.section-nav{display:flex;gap:8px;overflow-x:auto;margin:0 -22px 20px;padding:10px 22px;background:var(--card);border-bottom:1px solid var(--bd)}
+.section-nav button{min-width:112px;border-color:transparent;background:transparent}
 .section-nav button[aria-pressed="true"]{border-color:var(--ac);background:var(--ac);color:var(--acx);font-weight:650}
 .section-view[hidden]{display:none}
 .settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start}
@@ -30,14 +34,25 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .login-input-wrap input{padding-right:70px}
 .login-card .login-reveal{position:absolute;right:5px;top:50%;width:auto;margin:0;padding:5px 8px;transform:translateY(-50%);border:0;background:transparent;color:var(--mut);font-size:12px}
 .login-message{min-height:20px;color:var(--er);font-size:12px;margin-top:8px}
-.metrics{display:grid;grid-template-columns:repeat(8,minmax(110px,1fr));gap:10px;margin:0 0 18px}
-.metric{min-height:82px;text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+.metrics{display:grid;grid-template-columns:repeat(5,minmax(150px,1fr));gap:12px;margin:0 0 18px}
+.metric{min-height:96px;text-align:left;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:15px 17px;box-shadow:var(--shadow)}
 .metric:hover,.metric.active{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
-.metric span{display:block;color:var(--mut);font-size:11px;margin-bottom:7px}.metric strong{font-size:23px}
+.metric span{display:block;color:var(--mut);font-size:12px;margin-bottom:8px}.metric strong{font-size:27px}
 .layout{display:grid;grid-template-columns:minmax(320px,.84fr) minmax(0,1.5fr);gap:16px;align-items:start}
 .sidebar{display:grid;gap:14px}
 .c{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:17px;box-shadow:var(--shadow);min-width:0}
 .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px}
+.section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:3px 0 16px}
+.section-heading h2{font-size:20px;margin:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--bd);border-radius:11px}
+.data-table{width:100%;border-collapse:collapse;min-width:760px;text-align:left}
+.data-table th,.data-table td{padding:12px 14px;border-bottom:1px solid var(--bd);vertical-align:middle}
+.data-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;white-space:nowrap}
+.data-table tbody tr:last-child td{border-bottom:0}
+.data-table td strong{display:block}.data-table td small{display:block;color:var(--mut);margin-top:3px}
+.table-open{padding:5px 9px;color:var(--ac);font-weight:650}
+.section-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;align-items:start}
+.metric-link{cursor:pointer}
 label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin:11px 0 5px}
 input,select,textarea{width:100%;padding:10px 11px;border:1px solid var(--bd);border-radius:9px;background:var(--bg);color:var(--tx);font:inherit}
 input[type=file]{padding:9px}
@@ -71,8 +86,8 @@ button:disabled{opacity:.6;cursor:wait}
 .ok{color:var(--ok)}.warn{color:var(--wn)}.error{color:var(--er)}
 hr{border:0;border-top:1px solid var(--bd);margin:16px 0}
 a{color:var(--ac)}
-@media(max-width:1050px){.metrics{grid-template-columns:repeat(4,minmax(110px,1fr))}}
-@media(max-width:760px){.w{padding:18px 12px 32px}.topbar{display:block}.account{justify-content:flex-start;margin-top:14px}.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:1050px){.metrics{grid-template-columns:repeat(3,minmax(130px,1fr))}}
+@media(max-width:760px){.w{padding:0 12px 32px}.topbar{display:block;margin:0 -12px;padding:14px 12px}.account{justify-content:flex-start;margin-top:12px}.section-nav{margin:0 -12px 16px;padding:9px 12px}.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.detail-grid{grid-template-columns:1fr 1fr}.section-heading{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
 <body>
@@ -91,19 +106,29 @@ a{color:var(--ac)}
 </div>
 <div class="w" id="app" hidden>
 <header class="topbar">
- <div><h1>Shipment dashboard</h1><p class="sub">Gate passes, delivery assignments, and carrier-verified tracking in one place.</p></div>
+ <div class="brand-line"><h1>Manifest Control</h1><span class="storage-badge" id="sheetStatus">Google Sheets</span><button type="button" id="refreshData">Refresh</button></div>
  <div class="account">
   <div class="connection-status" id="connectionStatus">Checking sign-in...</div>
   <button type="button" id="logout">Log out</button>
  </div>
 </header>
 <nav class="section-nav" id="sectionNav" aria-label="Dashboard sections">
- <button type="button" data-section="deliveries" aria-controls="deliveriesSection" aria-pressed="true">Deliveries</button>
- <button type="button" data-section="gatepasses" aria-controls="gatepassesSection" aria-pressed="false">Gate passes</button>
+ <button type="button" data-section="dashboard" aria-controls="dashboardSection" aria-pressed="true">Dashboard</button>
+ <button type="button" data-section="operations" aria-controls="operationsSection" aria-pressed="false">Operations</button>
+ <button type="button" data-section="gatepasses" aria-controls="gatepassesSection" aria-pressed="false">Gatepass Summary</button>
+ <button type="button" data-section="importExport" aria-controls="importExportSection" aria-pressed="false">Import / Export</button>
  <button type="button" data-section="settings" aria-controls="settingsSection" aria-pressed="false">Settings</button>
 </nav>
-<section class="section-view" id="deliveriesSection">
- <section class="metrics" id="metrics" aria-label="Delivery status summary"></section>
+<section class="section-view" id="dashboardSection">
+ <div class="section-heading"><div><h2>Dashboard</h2><p class="sub">Shipment, parcel, and gate-pass overview.</p></div></div>
+ <section class="metrics" id="metrics" aria-label="Shipment summary"></section>
+ <section class="c">
+  <div class="card-head"><div><h2>Recent shipments</h2><div class="mut">Latest delivery records from Google Sheets.</div></div><button type="button" data-open-section="operations">Open Operations</button></div>
+  <div id="dashboardRecent"></div>
+ </section>
+</section>
+<section class="section-view" id="operationsSection" hidden>
+ <div class="section-heading"><div><h2>Operations</h2><p class="sub">Add shipments, assign carriers, and run tracking updates.</p></div></div>
  <div class="layout">
   <aside class="sidebar">
    <section class="c">
@@ -118,24 +143,39 @@ a{color:var(--ac)}
     <div class="card-head"><h2>Deliveries</h2><span class="mut" id="deliveryCount"></span></div>
     <div class="toolbar"><input id="search" type="search" placeholder="Search AWB, delivery number, receiver, or gate pass" aria-label="Search deliveries"></div>
     <div class="list" id="list"></div>
-    <div class="row"><button id="all">Update all with AI</button><button id="exp">Export CSV</button><button id="imp">Import results</button><input type="file" id="imf" accept=".json" hidden></div>
-    <div class="connection-status" id="io"></div>
+    <div class="row"><button id="all">Update all with AI</button></div>
    </section>
   </aside>
   <section class="c" id="panel"><div class="empty">Connect to Google Sheets to view deliveries.</div></section>
  </div>
 </section>
 <section class="section-view" id="gatepassesSection" hidden>
+ <div class="section-heading"><div><h2>Gatepass Summary</h2><p class="sub">Imported Office Copies and their shipment totals.</p></div></div>
+ <section class="metrics" id="gatepassMetrics" aria-label="Gate-pass summary"></section>
  <section class="c">
-  <h2>Import Gate Pass</h2>
-  <p class="mut">Upload a searchable Office Copy PDF (8 MB max). The Forwarder Copy is ignored. The PDF itself is never stored.</p>
-  <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
-  <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
-  <div class="connection-status" id="gatepassStatus" role="status" aria-live="polite">Parsed gate pass and parcel data are stored in Google Sheets; the PDF file itself is not retained.</div>
   <div id="gatepassList"></div>
  </section>
 </section>
+<section class="section-view" id="importExportSection" hidden>
+ <div class="section-heading"><div><h2>Import / Export</h2><p class="sub">Move shipment data and import gate-pass Office Copies.</p></div></div>
+ <div class="section-grid">
+  <section class="c">
+   <h2>Shipment data</h2>
+   <p class="mut">Export deliveries as CSV, or import saved tracking results as JSON.</p>
+   <div class="row"><button class="p" id="exp" type="button">Export deliveries (CSV)</button><button id="imp" type="button">Import tracking results (JSON)</button><input type="file" id="imf" accept=".json,application/json" hidden></div>
+   <div class="connection-status" id="io" role="status" aria-live="polite"></div>
+  </section>
+  <section class="c">
+   <h2>Import Gate Pass</h2>
+   <p class="mut">Upload a searchable Office Copy PDF (8 MB max). The Forwarder Copy is ignored. The PDF itself is never stored.</p>
+   <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
+   <div class="row"><button class="p" id="uploadGatepass" type="button">Upload and import</button></div>
+   <div class="connection-status" id="gatepassStatus" role="status" aria-live="polite">Parsed gate-pass and parcel data are stored in Google Sheets; the PDF file itself is not retained.</div>
+  </section>
+ </div>
+</section>
 <section class="section-view" id="settingsSection" hidden>
+ <div class="section-heading"><div><h2>Settings</h2><p class="sub">Configure notifications, reader access, and account security.</p></div></div>
  <div class="settings-grid">
   <section class="c">
    <h2>Email notifications</h2>
@@ -147,10 +187,15 @@ a{color:var(--ac)}
   </section>
   <section class="c">
    <h2>Local tracking reader</h2>
-   <p class="mut">AI carrier tracking runs on this PC. Start it in the project folder and keep the terminal open while using tracking.</p>
+   <p class="mut">The local reader starts automatically at Windows sign-in. Keep this account signed in and Ollama running for AI tracking.</p>
    <div class="note"><code>.\.venv\Scripts\python.exe tracker.py --serve</code></div>
    <div class="row"><button id="checkReader" type="button">Check reader connection</button></div>
    <div class="connection-status" id="readerStatus" role="status" aria-live="polite">Reader status not checked.</div>
+  </section>
+  <section class="c">
+   <h2>Google Sheets &amp; security</h2>
+   <p class="mut">Shipment and gate-pass data are stored in the configured Google Sheet. Sign-in is protected by the admin passcode and a secure browser session.</p>
+   <div class="connection-status" id="securityStatus">Google Sheets connection status appears in the header.</div>
   </section>
  </div>
 </section>
@@ -189,17 +234,28 @@ const $=id=>document.getElementById(id);
 const sel=$("ca");
 sel.innerHTML='<option value="">Auto-detect</option>'+Object.entries(CARRIERS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join("")+'<option value="other">Other (custom tracking link)</option>';
 const C=k=>CARRIERS[k]||{n:"Other",u:null};
+const SECTION_IDS=["dashboard","operations","gatepasses","importExport","settings"];
+function showSection(section){
+ if(!SECTION_IDS.includes(section))return;
+ SECTION_IDS.forEach(name=>$(name==="importExport"?"importExportSection":name+"Section").hidden=name!==section);
+ $("sectionNav").querySelectorAll("[data-section]").forEach(item=>
+  item.setAttribute("aria-pressed",String(item.dataset.section===section))
+ );
+}
 $("sectionNav").addEventListener("click",event=>{
  const button=event.target.closest("[data-section]");
- if(!button)return;
- const section=button.dataset.section;
- $("deliveriesSection").hidden=section!=="deliveries";
- $("gatepassesSection").hidden=section!=="gatepasses";
- $("settingsSection").hidden=section!=="settings";
- $("sectionNav").querySelectorAll("[data-section]").forEach(item=>
-  item.setAttribute("aria-pressed",String(item===button))
- );
+ if(button)showSection(button.dataset.section);
 });
+document.querySelectorAll("[data-open-section]").forEach(button=>
+ button.addEventListener("click",()=>showSection(button.dataset.openSection))
+);
+$("refreshData").onclick=async()=>{
+ const button=$("refreshData");
+ button.disabled=true;$("connectionStatus").textContent="Refreshing Google Sheets…";
+ try{await loadData();$("connectionStatus").textContent="Data refreshed.";showSection("dashboard")}
+ catch(error){$("connectionStatus").textContent=error.message||"Could not refresh data."}
+ finally{button.disabled=false}
+};
 const UPU={JP:"jp",KR:"epost",TH:"thai",AU:"aupost",AE:"emirates",QA:"qatar"};
 function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
  if(/^1Z[0-9A-Z]{16}$/.test(t))return"ups";
@@ -210,12 +266,7 @@ $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det")
 function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all";
-const NOREADER="Local reader not reachable. Open a terminal in the project folder, run .\\.venv\\Scripts\\python.exe tracker.py --serve, and keep it open.";
-const FILTERS=[
- ["all","All deliveries"],["pending","Pending"],["transit","In transit"],
- ["out","Out for delivery"],["delivered","Delivered"],["missed","Missed delivery"],
- ["rto","RTO"],["exception","Exceptions"]
-];
+const NOREADER="Local reader not reachable. Check Settings > Local tracking reader and start .\\.venv\\Scripts\\python.exe tracker.py --serve if needed.";
 async function api(path,options){
  const headers=new Headers(options&&options.headers||{});
  if(options&&options.body)headers.set("Content-Type","application/json");
@@ -229,6 +280,11 @@ async function api(path,options){
  return response.status===204?null:response.json();
 }
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function dateLabel(value){
+ if(value==null||value==="")return "—";
+ const raw=String(value),timestamp=/^\d+$/.test(raw)?Number(raw):Date.parse(raw);
+ return Number.isFinite(timestamp)?new Date(timestamp).toLocaleDateString():raw;
+}
 function bucket(r){
  const s=String(r.status||"Pending").toLowerCase();
  if(/\brto\b|return to sender|returned to sender|return to origin|returning to sender/.test(s))return"rto";
@@ -240,15 +296,50 @@ function bucket(r){
  return"pending";
 }
 function carrierName(key){return key?C(key).n:"Not assigned"}
-function renderAll(){renderMetrics();renderList();renderPanel();renderGatepasses()}
+function renderAll(){renderMetrics();renderDashboardRecent();renderGatepassMetrics();renderList();renderPanel();renderGatepasses()}
 function renderMetrics(){
- $("metrics").innerHTML=FILTERS.map(([key,label])=>{
-  const count=key==="all"?rows.length:rows.filter(r=>bucket(r)===key).length;
-  return `<button type="button" class="metric ${activeFilter===key?"active":""}" data-filter="${key}" aria-pressed="${activeFilter===key}"><span>${label}</span><strong>${count}</strong></button>`;
- }).join("");
- $("metrics").querySelectorAll("[data-filter]").forEach(button=>button.onclick=()=>{
-  activeFilter=button.dataset.filter;renderMetrics();renderList();
+ const parcelCount=rows.reduce((sum,row)=>sum+(Number(row.parcelCount)||0),0);
+ const cards=[
+  {label:"Shipments",count:rows.length,section:"operations",filter:"all"},
+  {label:"Gate passes",count:gatepasses.length,section:"gatepasses"},
+  {label:"Parcels",count:parcelCount,section:"gatepasses"},
+  {label:"Pending",count:rows.filter(row=>bucket(row)==="pending").length,section:"operations",filter:"pending"},
+  {label:"Delivered",count:rows.filter(row=>bucket(row)==="delivered").length,section:"operations",filter:"delivered"},
+ ];
+ $("metrics").innerHTML=cards.map(card=>
+  `<button type="button" class="metric metric-link" data-summary-section="${card.section}" ${card.filter?`data-filter="${card.filter}" aria-pressed="${activeFilter===card.filter}"`:""}>
+   <span>${card.label}</span><strong>${card.count}</strong></button>`
+ ).join("");
+ $("metrics").querySelectorAll("[data-summary-section]").forEach(button=>button.onclick=()=>{
+  if(button.dataset.filter){activeFilter=button.dataset.filter;renderList()}
+  showSection(button.dataset.summarySection);
  });
+}
+function renderDashboardRecent(){
+ const el=$("dashboardRecent");
+ const recent=rows.slice().sort((a,b)=>(Number(b.updated)||Number(b.created)||0)-(Number(a.updated)||Number(a.created)||0)).slice(0,8);
+ if(!recent.length){el.innerHTML='<div class="empty">No shipments yet. Add one from Operations.</div>';return}
+ el.innerHTML=`<div class="table-wrap"><table class="data-table">
+  <thead><tr><th>AWB / Receiver</th><th>Gate pass</th><th>Delivery agent</th><th>Status</th><th>Updated</th><th></th></tr></thead>
+  <tbody>${recent.map(row=>`<tr>
+   <td><strong>${esc(row.booking)}</strong><small>${esc(row.receiver||"Receiver not set")}</small></td>
+   <td>${esc(row.gatepassId||"—")}</td><td>${esc(carrierName(row.carrier))}</td>
+   <td><span class="tag status-${bucket(row)}">${esc(row.status||"Pending")}</span></td>
+   <td>${esc(dateLabel(row.updated||row.created))}</td>
+   <td><button type="button" class="table-open" data-open-delivery="${esc(row.id)}">Open</button></td>
+  </tr>`).join("")}</tbody></table></div>`;
+ el.querySelectorAll("[data-open-delivery]").forEach(button=>button.onclick=()=>{
+  cur=button.dataset.openDelivery;showSection("operations");renderList();renderPanel();
+ });
+}
+function renderGatepassMetrics(){
+ const manifestRows=gatepasses.reduce((sum,gatepass)=>sum+((gatepass.manifest||[]).length),0);
+ const parcels=gatepasses.reduce((sum,gatepass)=>sum+(Number(gatepass.total_parcels)||0),0);
+ const weight=gatepasses.reduce((sum,gatepass)=>sum+(Number(gatepass.total_weight_kg)||0),0);
+ const cards=[["Gate passes",gatepasses.length],["Manifest rows",manifestRows],["Parcels",parcels],["Total weight",`${weight.toFixed(2)} kg`]];
+ $("gatepassMetrics").innerHTML=cards.map(([label,count])=>
+  `<div class="metric"><span>${label}</span><strong>${count}</strong></div>`
+ ).join("");
 }
 function renderList(){
  const el=$("list"),query=$("search").value.trim().toLowerCase();
@@ -272,28 +363,36 @@ function renderList(){
 }
 function renderGatepasses(){
  const el=$("gatepassList");
- if(!gatepasses.length){el.innerHTML="";return}
- el.innerHTML='<hr><div class="mut"><strong>Imported Office Copies</strong></div>'+gatepasses.map(g=>
-  `<div class="gatepass"><strong>${esc(g.gatepass_number)}</strong> · ${esc(g.status)}
-   <div class="mut">${esc(g.origin_hub)} → ${esc(g.destination)}</div>
-   <div class="mut">${g.manifest.length} manifest rows · ${g.total_parcels} parcels · ${esc(g.issued_at)}</div></div>`
- ).join("");
+ if(!gatepasses.length){el.innerHTML='<div class="empty">No gate passes have been imported yet. Use Import / Export to add an Office Copy PDF.</div>';return}
+ el.innerHTML=`<div class="card-head"><div><h2>Imported Office Copies</h2><div class="mut">${gatepasses.length} gate pass${gatepasses.length===1?"":"es"} stored in Google Sheets.</div></div></div>
+  ${gatepasses.slice().sort((a,b)=>String(b.issued_at).localeCompare(String(a.issued_at))).map(g=>
+   `<article class="gatepass"><div class="card-head"><div><strong>${esc(g.gatepass_number)}</strong><div class="mut">${esc(g.origin_hub||"Origin not listed")} → ${esc(g.destination||"Destination not listed")}</div></div><span class="tag">${esc(g.status||"Imported")}</span></div>
+    <div class="mut">${(g.manifest||[]).length} manifest rows · ${Number(g.total_parcels)||0} parcels · ${Number(g.total_weight_kg)||0} kg · ${esc(g.issued_at||"Date not listed")}</div></article>`
+  ).join("")}`;
 }
 async function loadData(){
- const [bookings,passes,settings]=await Promise.all([
-  api("/api/bookings"),api("/api/gatepasses"),api("/api/settings/notifications")
- ]);
- if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("Google Sheets returned an invalid response.");
- rows=bookings;gatepasses=passes;
- $("notificationRecipients").value=settings.recipients.join("\n");
- $("notificationSettingsStatus").textContent=
-  `Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
- if(!rows.some(r=>r.id===cur))cur=rows.length?rows[0].id:null;
- renderAll();
+ try{
+  const [bookings,passes,settings]=await Promise.all([
+   api("/api/bookings"),api("/api/gatepasses"),api("/api/settings/notifications")
+  ]);
+  if(!Array.isArray(bookings)||!Array.isArray(passes)||!settings||!Array.isArray(settings.recipients))throw new Error("Google Sheets returned an invalid response.");
+  rows=bookings;gatepasses=passes;
+  $("notificationRecipients").value=settings.recipients.join("\n");
+  $("notificationSettingsStatus").textContent=
+   `Resend API key: ${settings.providerKeyConfigured?"configured":"not configured"} · Sender address: ${settings.senderConfigured?"configured":"not configured"}`;
+  if(!rows.some(r=>r.id===cur))cur=rows.length?rows[0].id:null;
+  $("sheetStatus").textContent="Google Sheets live";
+  $("sheetStatus").classList.remove("storage-offline");
+  renderAll();
+ }catch(error){
+  $("sheetStatus").textContent="Google Sheets unavailable";
+  $("sheetStatus").classList.add("storage-offline");
+  throw error;
+ }
 }
 function acceptSaved(saved){
  const i=rows.findIndex(x=>x.id===saved.id);if(i<0)rows.unshift(saved);else rows[i]=saved;
- renderMetrics();renderList();if(cur===saved.id)renderPanel();
+ renderAll();
 }
 async function save(r){
  const saved=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
@@ -313,7 +412,7 @@ function carrierOptions(selected){
 function renderPanel(){
  const r=rows.find(x=>x.id===cur),p=$("panel");
  if(!r){p.innerHTML='<div class="empty">Select a delivery or add one to see its tracking details.</div>';return}
- const c=C(r.carrier),lk=linkFor(r),hist=(r.history||[]).slice().reverse();
+ const c=C(r.carrier),lk=linkFor(r),hist=Array.isArray(r.history)?r.history:[];
  p.innerHTML=`<div class="card-head"><div><div class="mut">AWB / booking</div><h2>${esc(r.booking)}</h2></div><span class="tag status-${bucket(r)}">${esc(r.status||"Pending")}</span></div>
   ${r.receiver?`<div class="mut">${esc(r.receiver)}</div>`:""}
   <div class="detail-grid">
@@ -338,8 +437,9 @@ function renderPanel(){
   <label for="ms">Manual status override (optional)</label><input id="ms" placeholder="For example: Missed delivery">
   <label for="ml">Location (optional)</label><input id="ml" placeholder="Delivery depot or city">
   <div class="row"><button type="button" id="madd">Save manual status</button></div>
-  <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No tracking events yet.</div>'}</div>
-  <div class="note">Carrier events are copied from the carrier page. Check the carrier link for important deliveries.</div>`;
+  <hr><div class="card-head"><div><h2>Complete update timeline</h2><div class="mut">${hist.length} saved event${hist.length===1?"":"s"} · oldest to newest</div></div></div>
+  <div class="tl">${hist.length?hist.map(h=>`<div><b>${esc(h.status)}</b><div class="mut">${esc(h.location||"")}${h.location?" · ":""}${esc(h.time||"Time not provided")}${h.src?" · "+esc(h.src):""}</div></div>`).join(""):'<div class="mut">No tracking events yet.</div>'}</div>
+  <div class="note">Carrier updates are kept across refreshes and repeated events are deduplicated.</div>`;
  $("del").onclick=async()=>{try{await remove(r.id)}catch(e){$("msg").textContent=e.message||"Could not delete delivery."}};
  $("fetch").onclick=()=>lookup(r);
  $("saveAssignment").onclick=async()=>{
@@ -379,12 +479,12 @@ async function callReader(path,body){
  if(!response.ok)throw new Error(result.error||"Reader request failed");
  return result;
 }
-async function applyResult(r,result,carrierRefresh=false){
+async function applyResult(r,result,carrierRefresh=false,source="carrier page"){
  if(!result||!Array.isArray(result.events)||!result.events.length){
   const updated=await save({...r,msg:"Reader: "+((result&&result.error)||"No carrier events found.")});
   return updated;
  }
- const events=result.events.map(event=>({status:String(event.status||""),location:String(event.location||""),time:String(event.time||""),src:"carrier page"})).filter(event=>event.status);
+ const events=result.events.map(event=>({status:String(event.status||""),location:String(event.location||""),time:String(event.time||""),src:source})).filter(event=>event.status);
  if(!events.length)return save({...r,msg:"Reader returned no usable status."});
  const newest=events[0];
  if(carrierRefresh){
@@ -399,13 +499,13 @@ async function applyResult(r,result,carrierRefresh=false){
   acceptSaved(saved);
   return saved;
  }
- return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]).filter(event=>!/^carrier page\b/i.test(event.src||"")),...events.slice().reverse()],msg:""});
+ return save({...r,status:newest.status,location:newest.location,time:newest.time,src:"carrier page, read "+(result.checked_at||new Date().toLocaleString()),history:[...(r.history||[]),...events.slice().reverse()],msg:""});
 }
 async function parsePaste(r){
  const text=$("pt").value.trim(),message=$("msg"),button=$("pr");
  if(!text){message.textContent="Paste tracking text first.";return}
  button.disabled=true;message.textContent="Reading pasted update…";
- try{await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text}))}
+ try{await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text}),false,"pasted update")}
  catch(error){const current=$("msg");if(current)current.textContent=readerError(error)}
  finally{const current=$("pr");if(current)current.disabled=false}
 }
@@ -424,6 +524,7 @@ $("loginForm").onsubmit=async event=>{
  try{
   await api("/api/login",{method:"POST",body:JSON.stringify({passcode})});
   await loadData();
+  showSection("dashboard");
   $("adminPasscode").value="";
   $("app").hidden=false;$("loginScreen").hidden=true;
   $("connectionStatus").textContent="Signed in. This browser stays signed in for up to 30 days.";
@@ -539,7 +640,7 @@ $("imf").onchange=async event=>{
   const results=JSON.parse(await file.text());let updated=0,failed=0;
   for(const result of results){
    const record=rows.find(r=>r.booking===result.booking&&r.tracking===result.tracking);if(!record)continue;
-   await applyResult(record,result);
+   await applyResult(record,result,false,"imported tracking results");
    if(result.events&&result.events.length)updated++;else failed++;
   }
   io.textContent=`Updated ${updated} delivery records${failed?"; "+failed+" had no carrier events":""}.`;
@@ -548,6 +649,7 @@ $("imf").onchange=async event=>{
 };
 renderAll();
 api("/api/session").then(loadData).then(()=>{
+ showSection("dashboard");
  $("app").hidden=false;$("loginScreen").hidden=true;
  $("connectionStatus").textContent="Signed in. This browser stays signed in for up to 30 days.";
 }).catch(error=>{

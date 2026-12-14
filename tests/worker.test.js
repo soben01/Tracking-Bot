@@ -4,6 +4,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   emailConfigurationIssue,
   makePdf,
+  mergeTimelineHistory,
   notificationClass,
   parseGatepassPdf,
 } from "../src/worker.js";
@@ -78,6 +79,26 @@ test("classifies only the requested status alert categories", () => {
   assert.equal(notificationClass("Address exception"), "Exception");
   assert.equal(notificationClass("In transit"), "");
   assert.equal(notificationClass("Pending"), "");
+});
+
+test("keeps the complete chronological tracking timeline and deduplicates refreshes", () => {
+  const existing = [
+    { status: "Picked up", location: "Origin", time: "2026-12-10 09:00", src: "carrier page" },
+    { status: "Manual note", location: "Desk", time: "2026-12-10 10:00", src: "manual" },
+    { status: "In transit", location: "Hub", time: "2026-12-11 12:00", src: "carrier page, read 2026-12-11 12:05" },
+  ];
+  const incoming = [
+    { status: "In transit", location: "Hub", time: "2026-12-11 12:00", src: "carrier page" },
+    { status: "Delivered", location: "Destination", time: "2026-12-12 15:00", src: "carrier page" },
+  ];
+  const timeline = mergeTimelineHistory(existing, incoming);
+
+  assert.deepEqual(timeline.map((event) => event.status), [
+    "Picked up",
+    "Manual note",
+    "In transit",
+    "Delivered",
+  ]);
 });
 
 test("reports missing email configuration without making a provider request", () => {

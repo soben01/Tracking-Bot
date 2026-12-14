@@ -349,6 +349,35 @@ function validBooking(value) {
     typeof value.carrier === "string" && (gatepassItem || value.carrier.trim().length > 0);
 }
 
+function mergeTimelineHistory(existingHistory, incomingEvents) {
+  const seen = new Set();
+  const unique = [];
+  for (const event of [
+    ...(Array.isArray(existingHistory) ? existingHistory : []),
+    ...(Array.isArray(incomingEvents) ? incomingEvents : []),
+  ]) {
+    if (!event || typeof event !== "object" || typeof event.status !== "string" || !event.status.trim()) continue;
+    const source = String(event.src || "");
+    const sourceKey = /^carrier page\b/i.test(source) ? "carrier page" : source.trim().toLowerCase();
+    const key = [
+      event.status.trim().toLowerCase().replace(/\s+/g, " "),
+      String(event.location || "").trim().toLowerCase().replace(/\s+/g, " "),
+      String(event.time || "").trim().toLowerCase().replace(/\s+/g, " "),
+      sourceKey,
+    ].join("\u001f");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ ...event });
+  }
+  return unique.map((event, index) => ({ event, index, timestamp: Date.parse(event.time || "") }))
+    .sort((left, right) =>
+      Number.isFinite(left.timestamp) && Number.isFinite(right.timestamp) &&
+      left.timestamp !== right.timestamp
+        ? left.timestamp - right.timestamp
+        : left.index - right.index)
+    .map(({ event }) => event);
+}
+
 function validGatepass(value) {
   return value &&
     value.copy === "office" &&
@@ -1011,8 +1040,15 @@ export default {
           return json({ error: "Booking, tracking number, carrier, and id are required." }, 400);
         }
         const now = Date.now();
-        const data = JSON.stringify({ ...booking, updated: now });
         const existing = await findSheetRow(env, "bookings", "id", booking.id);
+        const previous = existing ? JSON.parse(existing.data) : null;
+        const sameAssignment = previous &&
+          previous.tracking === booking.tracking &&
+          previous.carrier === booking.carrier;
+        const savedBooking = sameAssignment
+          ? { ...booking, history: mergeTimelineHistory(previous.history, booking.history) }
+          : booking;
+        const data = JSON.stringify({ ...savedBooking, updated: now });
         await writeSheetRow(env, "bookings", {
           id: booking.id,
           created: booking.created || now,
@@ -1093,11 +1129,7 @@ export default {
           location: newest.location,
           time: newest.time,
           src: `carrier page, read ${checkedAt}`,
-          history: [
-            ...(Array.isArray(booking.history) ? booking.history : [])
-              .filter((event) => !/^carrier page\b/i.test(String(event.src || ""))),
-            ...events.slice().reverse(),
-          ],
+          history: mergeTimelineHistory(booking.history, events.slice().reverse()),
           msg: "",
           updated: Date.now(),
         };
@@ -1149,4 +1181,4 @@ export default {
   },
 };
 
-export { emailConfigurationIssue, makePdf, notificationClass, parseGatepassPdf };
+export { emailConfigurationIssue, makePdf, mergeTimelineHistory, notificationClass, parseGatepassPdf };
