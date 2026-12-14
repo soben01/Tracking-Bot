@@ -58,8 +58,9 @@ then download the free local model once:
 ollama pull qwen2.5:3b
 ```
 
-Keep Ollama running. In PowerShell, set the exact HTTPS URL of the deployed
-site, then start the reader:
+Keep Ollama running. The reader allows the production site and the deployed
+`workers.dev` site by default. For a different site URL, set its exact HTTPS
+origin before starting the reader:
 
 ```powershell
 $env:TRACKER_ORIGIN = "https://tracking.sobinupreti.com.np"

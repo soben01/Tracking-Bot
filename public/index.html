@@ -17,6 +17,11 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 3px}.sub{color:var(--mut);mar
 h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .account{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .connection-status{font-size:12px;color:var(--mut);margin-top:5px}
+.section-nav{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px}
+.section-nav button{min-width:112px}
+.section-nav button[aria-pressed="true"]{border-color:var(--ac);background:var(--ac);color:var(--acx);font-weight:650}
+.section-view[hidden]{display:none}
+.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start}
 .login-screen{min-height:100vh;display:grid;place-items:center;padding:20px}
 .login-card{width:min(100%,390px);background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:24px;box-shadow:var(--shadow)}
 .login-card p{color:var(--mut);font-size:13px;margin:4px 0 16px}
@@ -92,25 +97,46 @@ a{color:var(--ac)}
   <button type="button" id="logout">Log out</button>
  </div>
 </header>
-<section class="metrics" id="metrics" aria-label="Delivery status summary"></section>
-<div class="layout">
- <aside class="sidebar">
-  <section class="c">
-   <h2>New delivery</h2>
-   <label for="bk">AWB / booking number</label><input id="bk" placeholder="Enter the booking or AWB number">
-   <label for="tn">Delivery number / tracking number</label><input id="tn" placeholder="Enter the carrier tracking number" autocomplete="off">
-   <label for="ca">Delivery agent</label><select id="ca"></select>
-   <div class="det" id="det">Saving will start an AI carrier lookup when a number and agent are set.</div>
-   <div class="row"><button class="p" id="add">Save &amp; Track with AI</button></div>
-  </section>
-  <section class="c">
-   <h2>Import Gate Pass</h2>
-   <p class="mut">Upload a searchable Office Copy PDF (8 MB max). Cloudflare reads the left-hand Office Copy when both copies are side by side; the Forwarder Copy is ignored. The PDF itself is never stored.</p>
-   <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
-   <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
-   <div class="connection-status" id="gatepassStatus">Parsed gate pass and parcel data are stored in Google Sheets; the PDF file itself is not retained.</div>
-   <div id="gatepassList"></div>
-  </section>
+<nav class="section-nav" id="sectionNav" aria-label="Dashboard sections">
+ <button type="button" data-section="deliveries" aria-controls="deliveriesSection" aria-pressed="true">Deliveries</button>
+ <button type="button" data-section="gatepasses" aria-controls="gatepassesSection" aria-pressed="false">Gate passes</button>
+ <button type="button" data-section="settings" aria-controls="settingsSection" aria-pressed="false">Settings</button>
+</nav>
+<section class="section-view" id="deliveriesSection">
+ <section class="metrics" id="metrics" aria-label="Delivery status summary"></section>
+ <div class="layout">
+  <aside class="sidebar">
+   <section class="c">
+    <h2>New delivery</h2>
+    <label for="bk">AWB / booking number</label><input id="bk" placeholder="Enter the booking or AWB number">
+    <label for="tn">Delivery number / tracking number</label><input id="tn" placeholder="Enter the carrier tracking number" autocomplete="off">
+    <label for="ca">Delivery agent</label><select id="ca"></select>
+    <div class="det" id="det">Saving will start an AI carrier lookup when a number and agent are set.</div>
+    <div class="row"><button class="p" id="add">Save &amp; Track with AI</button></div>
+   </section>
+   <section class="c">
+    <div class="card-head"><h2>Deliveries</h2><span class="mut" id="deliveryCount"></span></div>
+    <div class="toolbar"><input id="search" type="search" placeholder="Search AWB, delivery number, receiver, or gate pass" aria-label="Search deliveries"></div>
+    <div class="list" id="list"></div>
+    <div class="row"><button id="all">Update all with AI</button><button id="exp">Export CSV</button><button id="imp">Import results</button><input type="file" id="imf" accept=".json" hidden></div>
+    <div class="connection-status" id="io"></div>
+   </section>
+  </aside>
+  <section class="c" id="panel"><div class="empty">Connect to Google Sheets to view deliveries.</div></section>
+ </div>
+</section>
+<section class="section-view" id="gatepassesSection" hidden>
+ <section class="c">
+  <h2>Import Gate Pass</h2>
+  <p class="mut">Upload a searchable Office Copy PDF (8 MB max). The Forwarder Copy is ignored. The PDF itself is never stored.</p>
+  <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
+  <div class="row"><button class="p" id="uploadGatepass">Upload and import</button></div>
+  <div class="connection-status" id="gatepassStatus" role="status" aria-live="polite">Parsed gate pass and parcel data are stored in Google Sheets; the PDF file itself is not retained.</div>
+  <div id="gatepassList"></div>
+ </section>
+</section>
+<section class="section-view" id="settingsSection" hidden>
+ <div class="settings-grid">
   <section class="c">
    <h2>Email notifications</h2>
    <p class="mut">Admin recipients only. Alerts are sent on each carrier refresh recording Delivered, Missed, RTO, or Exception. The daily PDF uses the latest saved data and does not run a carrier scan.</p>
@@ -120,15 +146,14 @@ a{color:var(--ac)}
    <div class="connection-status" id="notificationSettingsStatus" role="status" aria-live="polite"></div>
   </section>
   <section class="c">
-   <div class="card-head"><h2>Deliveries</h2><span class="mut" id="deliveryCount"></span></div>
-   <div class="toolbar"><input id="search" type="search" placeholder="Search AWB, delivery number, receiver, or gate pass" aria-label="Search deliveries"></div>
-   <div class="list" id="list"></div>
-   <div class="row"><button id="all">Update all with AI</button><button id="exp">Export CSV</button><button id="imp">Import results</button><input type="file" id="imf" accept=".json" hidden></div>
-   <div class="connection-status" id="io"></div>
+   <h2>Local tracking reader</h2>
+   <p class="mut">AI carrier tracking runs on this PC. Start it in the project folder and keep the terminal open while using tracking.</p>
+   <div class="note"><code>.\.venv\Scripts\python.exe tracker.py --serve</code></div>
+   <div class="row"><button id="checkReader" type="button">Check reader connection</button></div>
+   <div class="connection-status" id="readerStatus" role="status" aria-live="polite">Reader status not checked.</div>
   </section>
- </aside>
- <section class="c" id="panel"><div class="empty">Connect to Google Sheets to view deliveries.</div></section>
-</div>
+ </div>
+</section>
 </div>
 <script>
 const T=t=>"https://t.17track.net/en#nums="+t;
@@ -164,6 +189,17 @@ const $=id=>document.getElementById(id);
 const sel=$("ca");
 sel.innerHTML='<option value="">Auto-detect</option>'+Object.entries(CARRIERS).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join("")+'<option value="other">Other (custom tracking link)</option>';
 const C=k=>CARRIERS[k]||{n:"Other",u:null};
+$("sectionNav").addEventListener("click",event=>{
+ const button=event.target.closest("[data-section]");
+ if(!button)return;
+ const section=button.dataset.section;
+ $("deliveriesSection").hidden=section!=="deliveries";
+ $("gatepassesSection").hidden=section!=="gatepasses";
+ $("settingsSection").hidden=section!=="settings";
+ $("sectionNav").querySelectorAll("[data-section]").forEach(item=>
+  item.setAttribute("aria-pressed",String(item===button))
+ );
+});
 const UPU={JP:"jp",KR:"epost",TH:"thai",AU:"aupost",AE:"emirates",QA:"qatar"};
 function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
  if(/^1Z[0-9A-Z]{16}$/.test(t))return"ups";
@@ -174,7 +210,7 @@ $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det")
 function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all";
-const NOREADER="Reader not reachable. Start python tracker.py --serve on the PC using this dashboard.";
+const NOREADER="Local reader not reachable. Open a terminal in the project folder, run .\\.venv\\Scripts\\python.exe tracker.py --serve, and keep it open.";
 const FILTERS=[
  ["all","All deliveries"],["pending","Pending"],["transit","In transit"],
  ["out","Out for delivery"],["delivered","Delivered"],["missed","Missed delivery"],
@@ -336,7 +372,7 @@ function push(r,event){
 function readerError(error){return error&&error.message?error.message:NOREADER}
 async function callReader(path,body){
  let response;
- try{response=await fetch("http://localhost:8765"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
+ try{response=await fetch("http://127.0.0.1:8765"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
  catch(e){throw new Error(NOREADER)}
  let result;
  try{result=await response.json()}catch(e){throw new Error("The local reader returned an invalid response.")}
@@ -425,6 +461,18 @@ $("add").onclick=async()=>{
  }catch(error){$("det").textContent=readerError(error)}
 };
 $("search").oninput=renderList;
+$("checkReader").onclick=async()=>{
+ const button=$("checkReader"),status=$("readerStatus");
+ button.disabled=true;status.textContent="Checking local reader…";
+ try{
+  const response=await fetch("http://127.0.0.1:8765/health",{cache:"no-store"});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok||result.ready!==true)throw new Error("Local reader health check failed.");
+  status.textContent="Reader connected. Ollama must also be running for AI tracking.";
+ }catch(error){
+  status.textContent=NOREADER+" If it is already running, allow local-network access in your browser.";
+ }finally{button.disabled=false}
+};
 $("saveNotificationSettings").onclick=async()=>{
  const button=$("saveNotificationSettings"),status=$("notificationSettingsStatus");
  const recipients=$("notificationRecipients").value.split(/[\n,]+/).map(value=>value.trim()).filter(Boolean);

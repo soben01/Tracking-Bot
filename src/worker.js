@@ -508,7 +508,8 @@ function parseGatepassOfficeText(text) {
   const status = gatepassField(text, "Status");
   const totalParcelsText = gatepassField(text, "Total\\s+Parcels");
   const totalWeightText = gatepassField(text, "Total\\s+Weight");
-  const totalWeightMatch = /[\d,]+(?:\.\d+)?/.exec(totalWeightText);
+  const totalWeightMatch = /[\d,]+(?:\.\d+)?/.exec(totalWeightText) ||
+    /Total\s+Weight\s*:\s*([\d,]+(?:\.\d+)?)/i.exec(text);
   const manifest = gatepassManifest(text);
   if (!gatepassNumber || !issuedAt || !manifest.length) {
     throw new Error("The Office Copy is missing a gate pass number, issued date, or manifest.");
@@ -527,6 +528,7 @@ function parseGatepassOfficeText(text) {
   if (!/^[A-Z0-9-]{1,60}$/i.test(gatepassNumber)) {
     throw new Error("The Office Copy has an invalid gate pass number.");
   }
+  const totalWeight = Number((totalWeightMatch[1] || totalWeightMatch[0]).replace(/,/g, ""));
   return {
     copy: "office",
     gatepass_number: gatepassNumber,
@@ -541,7 +543,7 @@ function parseGatepassOfficeText(text) {
     issued_by: gatepassField(text, "Issued\\s+By"),
     total_bags: Number(gatepassField(text, "Total\\s+Bags") || 0),
     total_parcels: totalParcels,
-    total_weight_kg: Number(totalWeightMatch[0].replace(/,/g, "")),
+    total_weight_kg: totalWeight,
     manifest,
   };
 }

@@ -10,7 +10,12 @@ from urllib.request import Request, urlopen
 
 MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
-ALLOWED_ORIGIN = os.environ.get("TRACKER_ORIGIN", "https://tracking.sobinupreti.com.np")
+_configured_origins = (
+    os.environ.get("TRACKER_ORIGINS")
+    or os.environ.get("TRACKER_ORIGIN")
+    or "https://tracking.sobinupreti.com.np,https://tracking-bot.foryounanu.workers.dev"
+)
+ALLOWED_ORIGINS = {origin.strip().rstrip("/") for origin in _configured_origins.split(",") if origin.strip()}
 MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024
 MAX_GATEPASS_PAGES = 10
 MAX_GATEPASS_ITEMS = 100
@@ -277,16 +282,34 @@ def serve(port=8765):
         browser = p.chromium.launch(headless=True); page = browser.new_page()
         class H(BaseHTTPRequestHandler):
             def cors(self):
-                if self.headers.get("Origin") == ALLOWED_ORIGIN:
-                    self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+                origin = self.headers.get("Origin")
+                if origin in ALLOWED_ORIGINS:
+                    self.send_header("Access-Control-Allow-Origin", origin)
                     self.send_header("Access-Control-Allow-Headers", "Content-Type")
-                    self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                    self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                     self.send_header("Access-Control-Allow-Private-Network", "true")
                     self.send_header("Vary", "Origin")
             def do_OPTIONS(self):
+                if self.headers.get("Origin") not in ALLOWED_ORIGINS:
+                    self.send_response(403); self.end_headers(); return
                 self.send_response(204); self.cors(); self.end_headers()
+            def do_GET(self):
+                if self.path != "/health":
+                    data = json.dumps({"error":"Not found"}).encode()
+                    self.send_response(404); self.cors(); self.send_header("Content-Type","application/json")
+                    self.send_header("Content-Length",str(len(data))); self.end_headers()
+                    self.wfile.write(data); return
+                if self.headers.get("Origin") not in ALLOWED_ORIGINS:
+                    data = json.dumps({"error":"Reader origin is not allowed"}).encode()
+                    self.send_response(403); self.send_header("Content-Type","application/json")
+                    self.send_header("Content-Length",str(len(data))); self.end_headers()
+                    self.wfile.write(data); return
+                data = json.dumps({"ready":True}).encode()
+                self.send_response(200); self.cors(); self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(data))); self.end_headers()
+                self.wfile.write(data)
             def do_POST(self):
-                if self.headers.get("Origin") != ALLOWED_ORIGIN:
+                if self.headers.get("Origin") not in ALLOWED_ORIGINS:
                     data = json.dumps({"error":"Reader origin is not allowed"}).encode()
                     self.send_response(403); self.send_header("Content-Type","application/json")
                     self.send_header("Content-Length",str(len(data))); self.end_headers()
@@ -341,7 +364,7 @@ def serve(port=8765):
                 self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(data)))
                 self.end_headers(); self.wfile.write(data)
             def log_message(self, *a): pass
-        print(f"Reader running on http://localhost:{port} for {ALLOWED_ORIGIN}. Leave this window open.")
+        print(f"Reader running on http://127.0.0.1:{port} for {', '.join(sorted(ALLOWED_ORIGINS))}. Leave this window open.")
         HTTPServer(("127.0.0.1", port), H).serve_forever()
 
 if __name__ == "__main__":
