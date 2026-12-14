@@ -65,21 +65,15 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .add-delivery summary{cursor:pointer;color:var(--ac);font-weight:650}
 .new-delivery-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px;margin-top:10px}
 .new-delivery-grid .field-full{grid-column:span 2}
-.delivery-table{width:100%;min-width:1380px;border-collapse:collapse;text-align:left}
+.delivery-table{width:100%;min-width:1645px;table-layout:fixed;border-collapse:collapse;text-align:left}
 .delivery-table th,.delivery-table td{padding:10px 12px;border-bottom:1px solid var(--bd);vertical-align:middle}
-.delivery-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;white-space:nowrap}
+.delivery-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;line-height:1.25}
+.delivery-table th small{display:block;color:var(--mut);font-size:10px;font-weight:500;margin-top:3px}
 .delivery-table tbody tr:last-child td{border-bottom:0}
-.delivery-table td:first-child{min-width:190px}
-.delivery-table td:nth-child(2){min-width:125px}
-.delivery-table td:nth-child(3){min-width:145px}
-.delivery-table td:nth-child(4){min-width:145px}
-.delivery-table td:nth-child(5){min-width:190px}
-.delivery-table td:nth-child(6){min-width:185px}
-.delivery-table td:nth-child(7){min-width:170px}
-.delivery-table td:nth-child(8){min-width:260px}
-.delivery-table input,.delivery-table select{min-width:120px;padding:8px 9px}
+.delivery-table td strong,.delivery-table td small{overflow-wrap:anywhere}
+.delivery-table input,.delivery-table select{min-width:0;padding:8px 9px}
 .delivery-table [data-custom-link-slot] input{margin-top:6px}
-.delivery-table .delivery-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:245px}
+.delivery-table .delivery-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
 .delivery-table .delivery-actions button{padding:7px 9px;font-size:12px}
 .delivery-row.active td{background:color-mix(in srgb,var(--ac) 4%,var(--card))}
 .delivery-update td{background:var(--bg);padding:16px 22px}
@@ -319,6 +313,30 @@ function dueLabel(value){
  const date=new Date(value+"T00:00:00");
  return Number.isNaN(date.getTime())?value:new Intl.DateTimeFormat(undefined,{day:"2-digit",month:"short",year:"numeric"}).format(date);
 }
+function gatepassIssuedAt(row){
+ const gatepass=gatepasses.find(item=>item.gatepass_number===row.gatepassId);
+ return gatepass&&gatepass.issued_at?String(gatepass.issued_at):"";
+}
+function dispatchDateTimestamp(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(value||""));
+ if(!match)return null;
+ const [,yearText,monthText,dayText]=match,year=Number(yearText),month=Number(monthText),day=Number(dayText);
+ const timestamp=Date.UTC(year,month-1,day),date=new Date(timestamp);
+ return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day?timestamp:null;
+}
+function dispatchDateLabel(row){
+ const value=gatepassIssuedAt(row),timestamp=dispatchDateTimestamp(value);
+ return timestamp===null?(value||"—"):new Intl.DateTimeFormat(undefined,{day:"2-digit",month:"short",year:"numeric",timeZone:"UTC"}).format(new Date(timestamp));
+}
+function pendingAgeMarkup(row){
+ if(bucket(row)==="delivered")return"";
+ const dispatched=dispatchDateTimestamp(gatepassIssuedAt(row));
+ if(dispatched===null)return"";
+ const today=new Date(),todayUtc=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());
+ const days=Math.floor((todayUtc-dispatched)/86400000);
+ if(days<0)return"";
+ return`<small class="delivery-countdown" data-pending-age-id="${esc(row.id)}">Pending ${days} day${days===1?"":"s"} since dispatch</small>`;
+}
 function dueCountdown(row){
  if(bucket(row)==="delivered")return{label:"Delivered",state:"delivered"};
  const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(row.deliveryDue||""));
@@ -343,6 +361,10 @@ function refreshCountdowns(){
   if(!countdown){element.remove();return}
   element.textContent=countdown.label;
   element.className=`delivery-countdown ${countdown.state}`;
+ });
+ document.querySelectorAll("[data-pending-age-id]").forEach(element=>{
+  const row=rows.find(item=>item.id===element.dataset.pendingAgeId);
+  element.outerHTML=row?pendingAgeMarkup(row):"";
  });
 }
 function uploadedDateLabel(value){
@@ -427,18 +449,21 @@ function renderList(){
  $("deliveryCount").textContent=`${filtered.length} shown`;
  if(!filtered.length){el.innerHTML='<div class="empty">No deliveries match this view.</div>';return}
  el.innerHTML=`<div class="table-wrap"><table class="delivery-table">
-  <thead><tr><th>AWB / Receiver</th><th>SN</th><th>Country</th><th>Delivery due</th><th>Delivery number</th><th>Delivery agent</th><th>Latest update</th><th>Actions</th></tr></thead>
+  <colgroup><col style="width:100px"><col style="width:135px"><col style="width:150px"><col style="width:125px"><col style="width:145px"><col style="width:170px"><col style="width:200px"><col style="width:190px"><col style="width:170px"><col style="width:260px"></colgroup>
+  <thead><tr><th>SN</th><th>AWB</th><th>Receiver</th><th>Country</th><th>Dispatch Date<small>Gate-pass date</small></th><th>Delivery Agent</th><th>Delivery Number</th><th>Last Update</th><th>Delivery Due<small>Pending days since dispatch</small></th><th>Action</th></tr></thead>
   <tbody>${filtered.map(r=>{
    const history=Array.isArray(r.history)?r.history:[];
    const expanded=expandedDeliveryId===r.id;
    return `<tr class="delivery-row ${cur===r.id?"active":""}" data-delivery-row="${esc(r.id)}">
-    <td><strong>${esc(r.booking)}</strong><small>${esc(r.receiver||"Receiver not set")}</small></td>
     <td><input aria-label="SN for ${esc(r.booking)}" data-delivery-sn value="${esc(r.sn||"")}" placeholder="SN"></td>
+    <td><strong>${esc(r.booking)}</strong></td>
+    <td>${esc(r.receiver||"Receiver not set")}</td>
     <td><input aria-label="Country for ${esc(r.booking)}" data-delivery-country value="${esc(r.country||"")}" placeholder="Country"></td>
-    <td><input type="date" aria-label="Delivery due for ${esc(r.booking)}" data-delivery-due value="${esc(r.deliveryDue||"")}">${countdownMarkup(r)}</td>
-    <td><input aria-label="Delivery number for ${esc(r.booking)}" data-delivery-number value="${esc(r.tracking||"")}" placeholder="Delivery number"><div data-custom-link-slot>${customLinkField(r)}</div></td>
+    <td>${esc(dispatchDateLabel(r))}</td>
     <td><select aria-label="Delivery agent for ${esc(r.booking)}" data-delivery-agent>${carrierOptions(r.carrier)}</select></td>
+    <td><input aria-label="Delivery number for ${esc(r.booking)}" data-delivery-number value="${esc(r.tracking||"")}" placeholder="Delivery number"><div data-custom-link-slot>${customLinkField(r)}</div></td>
     <td><span class="tag status-${bucket(r)}">${esc(r.status||"Pending")}</span>${r.location?`<small>${esc(r.location)}</small>`:""}${r.time?`<small>${esc(r.time)}</small>`:""}</td>
+    <td><input type="date" aria-label="Delivery due for ${esc(r.booking)}" data-delivery-due value="${esc(r.deliveryDue||"")}">${countdownMarkup(r)}${pendingAgeMarkup(r)}</td>
     <td><div class="delivery-actions">
      <button class="p" type="button" data-save-delivery="${esc(r.id)}">Save</button>
      <button type="button" data-track-delivery="${esc(r.id)}">Read carrier</button>
@@ -446,7 +471,7 @@ function renderList(){
      <button type="button" data-delete-delivery="${esc(r.id)}">Delete</button>
      <div class="delivery-message" role="status" aria-live="polite" data-delivery-message>${esc(r.msg||"")}</div>
     </div></td>
-   </tr>${expanded?`<tr class="delivery-update"><td colspan="8">
+   </tr>${expanded?`<tr class="delivery-update"><td colspan="10">
     <div class="delivery-update-heading"><h3>Tracking updates for ${esc(r.booking)}</h3><span class="mut">${history.length} saved event${history.length===1?"":"s"} · oldest to newest</span></div>
     ${history.length?`<div class="recent-timeline">${history.map(event=>`<div class="recent-event"><strong>${esc(event.status||"Update")}</strong><div class="mut">${esc(event.location||"")}${event.location?" · ":""}${esc(event.time||"Time not provided")}${event.src?" · "+esc(event.src):""}</div></div>`).join("")}</div>`:'<div class="empty">No tracking events yet.</div>'}
     <details class="tracking-tools"><summary>Paste carrier tracking text</summary>
