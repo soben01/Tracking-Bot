@@ -22,22 +22,7 @@ MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024
 MAX_GATEPASS_PAGES = 10
 MAX_GATEPASS_ITEMS = 100
 MAX_TRACKING_TEXT_CHARS = 40000
-URLS = {
- "dpduk":"https://www.dpd.co.uk/apps/tracking/?reference={t}",
- "fedex":"https://www.fedex.com/fedextrack/?trknbr={t}",
- "dhl":"https://www.dhl.com/global-en/home/tracking.html?tracking-id={t}",
- "dpde":"https://tracking.dpd.de/parcelstatus?query={t}&locale=en_DE",
- "ups":"https://www.ups.com/track?tracknum={t}",
- "cp":"https://www.couriersplease.com.au/tools-track?no={t}",
- "jp":"https://trackings.post.japanpost.jp/services/srv/search/direct?reqCodeNo1={t}&locale=en",
- "sagawa":"https://k2k.sagawa-exp.co.jp/p/web/okurijosearch.do?okurijoNo={t}",
- "epost":"https://service.epost.go.kr/trace.RetrieveEmsRigiTraceList.comm?POST_CODE={t}",
- "aupost":"https://auspost.com.au/mypost/track/#/details/{t}",
- "aramex":"https://www.aramex.com/track/results?ShipmentNumber={t}",
- "thai":"https://track.thailandpost.co.th/?trackNumber={t}",
- "yamato":"https://member.kms.kuronekoyamato.co.jp/parcel/detail?pno={t}",
- "bluedart":"https://www.bluedart.com/trackdartresult?trackFor=0&trackNo={t}",
-}
+TRACKING_URL = "https://t.17track.net/en#nums={t}"
 norm = lambda s: " ".join(str(s).split()).lower()
 now = lambda: datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -252,15 +237,58 @@ def parse_gatepass_text(text):
 
 def track_one(page, r):
     res = {"booking":r.get("booking",""),"tracking":r["tracking"],"carrier":r["carrier"],"checked_at":now()}
-    url = r.get("link") or URLS.get(r["carrier"],"").format(t=r["tracking"])
+    url = r.get("link") or TRACKING_URL.format(t=quote(r["tracking"], safe=""))
     if not url:
         res["error"] = "No tracking link for this agent"; return res
     res["url"] = url
     try:
-        page.goto(url, wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(4000)
-        text = page.inner_text("body")[:MAX_TRACKING_TEXT_CHARS]
-        if r["tracking"][-6:].lower() not in text.lower():
+        is_17track = urlsplit(url).hostname == "t.17track.net"
+        page.goto(url, wait_until="domcontentloaded" if is_17track else "networkidle", timeout=60000)
+        carrier = r["carrier"]
+        popup_page = None
+        if is_17track:
+            page.wait_for_function(
+                "(tracking) => { const text = document.body.innerText.toLowerCase(); "
+                "return text.includes(tracking.toLowerCase()) && /sync time/i.test(text); }",
+                arg=r["tracking"],
+                timeout=30000,
+            )
+        elif carrier == "dtdc" and page.locator("#captchaValue").count():
+            res["error"] = "DTDC requires a CAPTCHA; the reader will not bypass it. Open the official page and paste the tracking update."
+            return res
+        if carrier == "dpex":
+            page.locator("#trackingNum").fill(r["tracking"])
+            with page.expect_popup(timeout=15000) as popup_info:
+                page.locator("#search").click()
+            popup_page = popup_info.value
+            try:
+                popup_page.wait_for_load_state("domcontentloaded", timeout=60000)
+                popup_page.wait_for_timeout(1500)
+                text = popup_page.inner_text("body")[:MAX_TRACKING_TEXT_CHARS]
+            finally:
+                popup_page.close()
+        elif carrier in {"skyking", "tge"}:
+            field, button = {
+                "skyking": ("#basic-tracking", "#tracking-submit"),
+                "tge": ("#quickSearch", "#search-shipment-btn"),
+            }[carrier]
+            page.locator(field).fill(r["tracking"])
+            page.locator(button).click()
+            page.wait_for_timeout(5000)
+            text = page.inner_text("body")[:MAX_TRACKING_TEXT_CHARS]
+        else:
+            page.wait_for_timeout(4000)
+            if carrier == "qatar":
+                page.wait_for_function(
+                    "(tracking) => document.body.innerText.toLowerCase().includes(tracking.toLowerCase()) "
+                    "|| /no orders found/i.test(document.body.innerText)",
+                    arg=r["tracking"],
+                    timeout=20000,
+                )
+            text = page.inner_text("body")[:MAX_TRACKING_TEXT_CHARS]
+        if carrier == "qatar" and "no orders found" in text.lower():
+            res["error"] = "Qatar Post found no orders for this tracking number"
+        elif r["tracking"][-6:].lower() not in text.lower():
             res["error"] = "Page did not show this tracking number (blocked, not loaded, or wrong link)"
         else:
             ev = events_from_text(r["carrier"], r["tracking"], text)
@@ -344,9 +372,6 @@ def run_background_tracking(api_url, token):
             for record in bookings:
                 if not isinstance(record, dict) or not record.get("id") or not record.get("tracking") or not record.get("carrier"):
                     print("Background tracking skipped an incomplete delivery record.")
-                    continue
-                if not record.get("link") and not URLS.get(record["carrier"]):
-                    print(f"Background tracking skipped {record.get('booking', record['id'])}: no carrier link is configured.")
                     continue
                 result = track_one(page, record)
                 if not result.get("events"):

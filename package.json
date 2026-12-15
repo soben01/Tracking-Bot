@@ -6,6 +6,7 @@
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "^2.0.0",
     "pdfjs-dist": "^4.10.38"
   },
   "devDependencies": {

@@ -11,7 +11,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.w{max-width:1500px;margin:0 auto;padding:0 22px 48px}
+.w{width:100%;max-width:none;margin:0 auto;padding:0 22px 48px}
 .topbar{display:flex;justify-content:space-between;align-items:center;gap:18px;margin:0 -22px 0;padding:16px 22px;background:var(--card);border-bottom:1px solid var(--bd)}
 .brand-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 h1{font-size:25px;letter-spacing:-.03em;margin:0}.sub{color:var(--mut);margin:4px 0 0;font-size:13px}
@@ -43,13 +43,14 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .section-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:3px 0 16px}
 .section-heading h2{font-size:20px;margin:0}
 .table-wrap{overflow-x:auto;border:1px solid var(--bd);border-radius:11px}
-.data-table{width:100%;border-collapse:collapse;min-width:1000px;text-align:left}
-.data-table th,.data-table td{padding:12px 14px;border-bottom:1px solid var(--bd);vertical-align:middle}
+.data-table{width:100%;border-collapse:collapse;min-width:100%;table-layout:fixed;text-align:left}
+.data-table th,.data-table td{padding:clamp(5px,.7vw,12px);border-bottom:1px solid var(--bd);vertical-align:middle}
 .data-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;white-space:nowrap}
-.recent-table{min-width:1280px;table-layout:fixed}
+.recent-table{min-width:100%}
 .recent-table th{white-space:normal}
 .recent-table th small{display:block;color:var(--mut);font-size:10px;font-weight:500;margin-top:3px}
-.recent-table td:nth-child(3){overflow-wrap:anywhere}
+.recent-table td:nth-child(2),.recent-table td:nth-child(3){overflow-wrap:anywhere}
+.recent-table .tag,.delivery-table .tag{white-space:normal;overflow-wrap:anywhere}
 .data-table tbody tr:last-child td{border-bottom:0}
 .data-table td strong{display:block}.data-table td small{display:block;color:var(--mut);margin-top:3px}
 .data-table tr.recent-shipment{cursor:pointer}
@@ -69,16 +70,16 @@ h2{font-size:16px;margin:0 0 12px;letter-spacing:-.01em}
 .add-delivery summary{cursor:pointer;color:var(--ac);font-weight:650}
 .new-delivery-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px;margin-top:10px}
 .new-delivery-grid .field-full{grid-column:span 2}
-.delivery-table{width:100%;min-width:1645px;table-layout:fixed;border-collapse:collapse;text-align:left}
-.delivery-table th,.delivery-table td{padding:10px 12px;border-bottom:1px solid var(--bd);vertical-align:middle}
+.delivery-table{width:100%;min-width:100%;table-layout:fixed;border-collapse:collapse;text-align:left}
+.delivery-table th,.delivery-table td{padding:clamp(4px,.65vw,10px);border-bottom:1px solid var(--bd);vertical-align:middle}
 .delivery-table th{background:var(--bg);color:var(--mut);font-size:12px;font-weight:650;line-height:1.25}
 .delivery-table th small{display:block;color:var(--mut);font-size:10px;font-weight:500;margin-top:3px}
 .delivery-table tbody tr:last-child td{border-bottom:0}
-.delivery-table td strong,.delivery-table td small{overflow-wrap:anywhere}
-.delivery-table input,.delivery-table select{min-width:0;padding:8px 9px}
+.delivery-table td{overflow-wrap:anywhere}
+.delivery-table input,.delivery-table select{min-width:0;padding:clamp(4px,.5vw,8px)}
 .delivery-table [data-custom-link-slot] input{margin-top:6px}
 .delivery-table .delivery-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
-.delivery-table .delivery-actions button{padding:7px 9px;font-size:12px}
+.delivery-table .delivery-actions button{padding:clamp(4px,.5vw,7px);font-size:12px;white-space:normal;overflow-wrap:anywhere}
 .delivery-row.active td{background:color-mix(in srgb,var(--ac) 4%,var(--card))}
 .delivery-update td{background:var(--bg);padding:16px 22px}
 .delivery-update-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -196,6 +197,13 @@ a{color:var(--ac)}
    <div class="connection-status" id="io" role="status" aria-live="polite"></div>
   </section>
   <section class="c">
+   <h2>Import delivery numbers (Excel)</h2>
+   <p class="mut">Choose an .xlsx workbook with AWB (or Booking) and Delivery Tracking no columns. Matching bookings are updated; blank or unmatched bookings and blank tracking numbers are skipped. Matching tracking numbers are left unchanged.</p>
+   <label for="trackingWorkbookFile">Excel workbook</label>
+   <input id="trackingWorkbookFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+   <div class="connection-status" id="trackingWorkbookStatus" role="status" aria-live="polite">Import starts automatically when you choose a workbook.</div>
+  </section>
+  <section class="c">
    <h2>Import Gate Pass</h2>
    <p class="mut">Upload a searchable Office Copy PDF (8 MB max). The Forwarder Copy is ignored. The PDF itself is never stored.</p>
    <label for="gatepassFile">Gate Pass PDF</label><input id="gatepassFile" type="file" accept="application/pdf,.pdf">
@@ -218,11 +226,10 @@ a{color:var(--ac)}
    <div class="connection-status" id="notificationSettingsStatus" role="status" aria-live="polite"></div>
   </section>
   <section class="c">
-   <h2>Local tracking reader</h2>
-   <p class="mut">The local reader starts automatically at Windows sign-in. Keep this account signed in and Ollama running for AI tracking.</p>
-   <div class="note"><code>.\.venv\Scripts\python.exe tracker.py --serve</code></div>
-   <div class="row"><button id="checkReader" type="button">Check reader connection</button></div>
-   <div class="connection-status" id="readerStatus" role="status" aria-live="polite">Reader status not checked.</div>
+   <h2>Cloud tracking reader</h2>
+   <p class="mut">Cloudflare checks active deliveries every 15 minutes and handles on-demand reads. This PC and Ollama do not need to be running.</p>
+   <div class="row"><button id="checkCloudReader" type="button">Check cloud reader</button></div>
+   <div class="connection-status" id="readerStatus" role="status" aria-live="polite">Cloud reader status not checked.</div>
   </section>
   <section class="c">
    <h2>Google Sheets &amp; security</h2>
@@ -232,7 +239,8 @@ a{color:var(--ac)}
  </div>
 </section>
 </div>
-<script>
+<script type="module">
+import { parseTrackingWorkbook } from "./xlsx-import.js";
 const T=t=>"https://t.17track.net/en#nums="+t;
 const CARRIERS={
  dpduk:{n:"DPD (UK)",u:t=>"https://www.dpd.co.uk/apps/tracking/?reference="+t},
@@ -245,17 +253,17 @@ const CARRIERS={
  emirates:{n:"Emirates Post",u:null},
  self:{n:"Self Delivery",u:null,manual:true},
  wccs:{n:"Worldwide Courier & Cargo Service",u:null},
- skyking:{n:"SkyKing",u:null},
- dpex:{n:"DPEX",u:null},
+ skyking:{n:"SkyKing",u:t=>"https://skyking.co/track"},
+ dpex:{n:"DPEX",u:t=>"https://dpex.com/track-and-trace/"},
  buddha:{n:"Buddha Air",u:null},
- dtdc:{n:"DTDC",u:null},
+ dtdc:{n:"DTDC",u:t=>"https://www.dtdc.com/track-your-shipment/"},
  nk:{n:"NK Logistics Services",u:null},
  sagawa:{n:"Sagawa Express",u:t=>"https://k2k.sagawa-exp.co.jp/p/web/okurijosearch.do?okurijoNo="+t},
- qatar:{n:"Qatar Post",u:null},
+ qatar:{n:"Qatar Post",u:t=>"https://qatarpost.qa/TrackAndTrace?trackingNumber="+t},
  epost:{n:"E-Post Korea",u:t=>"https://service.epost.go.kr/trace.RetrieveEmsRigiTraceList.comm?POST_CODE="+t},
  aupost:{n:"Australian Post",u:t=>"https://auspost.com.au/mypost/track/#/details/"+t},
  aramex:{n:"Aramex",u:t=>"https://www.aramex.com/track/results?ShipmentNumber="+t},
- tge:{n:"Team Global Express",u:null},
+ tge:{n:"Team Global Express",u:t=>"https://www.myteamge.com/"},
  thai:{n:"Thailand Post",u:t=>"https://track.thailandpost.co.th/?trackNumber="+t},
  rocket:{n:"Rocket Cargo",u:null},
  woori:{n:"Woori Cargo",u:null},
@@ -295,10 +303,10 @@ function detect(t){t=t.trim().replace(/\s+/g,"").toUpperCase();
  if(/^\d{10}$/.test(t))return"dhl";
  return null}
 $("tn").addEventListener("input",()=>{const v=$("tn").value,d=detect(v);$("det").textContent=d?"Detected: "+C(d).n:(v?"Pick the delivery agent (this number fits more than one)":"")});
-function linkFor(r){const c=C(r.carrier),tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):(c.u?c.u(tracking):(r.carrier==="other"?T(tracking):null))}
+function linkFor(r){const tracking=encodeURIComponent(r.tracking);return r.link?r.link.replace(/\{t\}/g,tracking):T(tracking)}
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all",expandedRecentId=null,expandedDeliveryId=null;
-const NOREADER="Local reader not reachable. Check Settings > Local tracking reader and start .\\.venv\\Scripts\\python.exe tracker.py --serve if needed.";
+const CLOUD_READER_OFFLINE="Cloud reader is unavailable. Check your internet connection and try again.";
 async function api(path,options){
  const headers=new Headers(options&&options.headers||{});
  if(options&&options.body)headers.set("Content-Type","application/json");
@@ -412,7 +420,7 @@ function renderDashboardRecent(){
  const recent=rows.slice().sort((a,b)=>(Number(b.updated)||Number(b.created)||0)-(Number(a.updated)||Number(a.created)||0)).slice(0,8);
  if(!recent.length){el.innerHTML='<div class="empty">No shipments yet. Add one from Operations.</div>';return}
  el.innerHTML=`<div class="table-wrap"><table class="data-table recent-table">
-  <colgroup><col style="width:55px"><col style="width:200px"><col style="width:300px"><col style="width:170px"><col style="width:170px"><col style="width:160px"><col style="width:135px"><col style="width:90px"></colgroup>
+  <colgroup><col style="width:5%"><col style="width:16%"><col style="width:22%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:10%"><col style="width:8%"></colgroup>
   <thead><tr><th>S.N.</th><th>AWB / Receiver</th><th>Delivery Address<small>From gate pass</small></th><th>Delivery Number</th><th>Delivery Agent</th><th>Delivery Due</th><th>Status</th><th></th></tr></thead>
   <tbody>${recent.map((row,index)=>{
    const expanded=expandedRecentId===row.id,history=Array.isArray(row.history)?row.history:[];
@@ -456,7 +464,7 @@ function renderList(){
  $("deliveryCount").textContent=`${filtered.length} shown`;
  if(!filtered.length){el.innerHTML='<div class="empty">No deliveries match this view.</div>';return}
  el.innerHTML=`<div class="table-wrap"><table class="delivery-table">
-  <colgroup><col style="width:100px"><col style="width:135px"><col style="width:150px"><col style="width:125px"><col style="width:145px"><col style="width:170px"><col style="width:200px"><col style="width:190px"><col style="width:170px"><col style="width:260px"></colgroup>
+  <colgroup><col style="width:5%"><col style="width:8%"><col style="width:9%"><col style="width:7%"><col style="width:9%"><col style="width:10%"><col style="width:12%"><col style="width:11%"><col style="width:10%"><col style="width:19%"></colgroup>
   <thead><tr><th>SN</th><th>AWB</th><th>Receiver</th><th>Country</th><th>Dispatch Date<small>Gate-pass date</small></th><th>Delivery Agent</th><th>Delivery Number</th><th>Last Update</th><th>Delivery Due<small>Pending days since dispatch</small></th><th>Action</th></tr></thead>
   <tbody>${filtered.map(r=>{
    const history=Array.isArray(r.history)?r.history:[];
@@ -545,13 +553,13 @@ async function loadData(){
   throw error;
  }
 }
-function acceptSaved(saved){
+function acceptSaved(saved,shouldRender=true){
  const i=rows.findIndex(x=>x.id===saved.id);if(i<0)rows.unshift(saved);else rows[i]=saved;
- renderAll();
+ if(shouldRender)renderAll();
 }
-async function save(r){
+async function save(r,shouldRender=true){
  const saved=await api("/api/bookings",{method:"POST",body:JSON.stringify(r)});
- acceptSaved(saved);
+ acceptSaved(saved,shouldRender);
  return saved;
 }
 async function remove(id){
@@ -609,15 +617,13 @@ async function saveDelivery(id){
   else setDeliveryMessage(id,changed?"Saved. Add a delivery number and agent to start tracking.":"Delivery details saved.");
  }catch(error){setDeliveryMessage(id,error.message||"Could not save delivery details.")}
 }
-function readerError(error){return error&&error.message?error.message:NOREADER}
-async function callReader(path,body){
- let response;
- try{response=await fetch("http://127.0.0.1:8765"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
- catch(e){throw new Error(NOREADER)}
- let result;
- try{result=await response.json()}catch(e){throw new Error("The local reader returned an invalid response.")}
- if(!response.ok)throw new Error(result.error||"Reader request failed");
- return result;
+function readerError(error){return error&&error.message?error.message:CLOUD_READER_OFFLINE}
+async function cloudReaderRequest(path,options){
+ try{return await api(path,options)}
+ catch(error){
+  if(error instanceof TypeError&&!error.status)throw new Error(CLOUD_READER_OFFLINE);
+  throw error;
+ }
 }
 async function applyResult(r,result,carrierRefresh=false,source="carrier page"){
  if(!result||!Array.isArray(result.events)||!result.events.length){
@@ -650,7 +656,7 @@ async function parsePaste(r){
  const button=row&&row.querySelector("[data-read-paste]");
  if(!text){setDeliveryMessage(r.id,"Paste tracking text first.");return}
  button.disabled=true;setDeliveryMessage(r.id,"Reading pasted update…");
- try{await applyResult(r,await callReader("/read",{carrier:r.carrier,tracking:r.tracking,text}),false,"pasted update")}
+ try{await applyResult(r,await cloudReaderRequest("/api/reader/read",{method:"POST",body:JSON.stringify({carrier:r.carrier,tracking:r.tracking,text})}),false,"pasted update")}
  catch(error){setDeliveryMessage(r.id,readerError(error))}
  finally{const current=deliveryRow(r.id)?.querySelector("[data-read-paste]");if(current)current.disabled=false}
 }
@@ -659,7 +665,7 @@ async function lookup(r){
  if(!r.tracking||!r.carrier){setDeliveryMessage(r.id,"Enter a delivery number and delivery agent before tracking.");return}
  if(!button){$("deliveryFeedback").textContent="The delivery row is not visible. Clear the search or status filter and try again.";return}
  button.disabled=true;setDeliveryMessage(r.id,"Reading the carrier page…");
- try{await applyResult(r,await callReader("/track",{booking:r.booking,tracking:r.tracking,carrier:r.carrier,link:linkFor(r)||""}),true)}
+ try{await applyResult(r,await cloudReaderRequest("/api/bookings/"+encodeURIComponent(r.id)+"/carrier-read",{method:"POST"}),true)}
  catch(error){setDeliveryMessage(r.id,readerError(error))}
  finally{const current=deliveryRow(r.id)?.querySelector("[data-track-delivery]");if(current)current.disabled=false}
 }
@@ -710,16 +716,15 @@ $("add").onclick=async()=>{
  }catch(error){$("det").textContent=readerError(error)}
 };
 $("search").oninput=renderList;
-$("checkReader").onclick=async()=>{
- const button=$("checkReader"),status=$("readerStatus");
- button.disabled=true;status.textContent="Checking local reader…";
+$("checkCloudReader").onclick=async()=>{
+ const button=$("checkCloudReader"),status=$("readerStatus");
+ button.disabled=true;status.textContent="Checking Cloudflare reader…";
  try{
-  const response=await fetch("http://127.0.0.1:8765/health",{cache:"no-store"});
-  const result=await response.json().catch(()=>({}));
-  if(!response.ok||result.ready!==true)throw new Error("Local reader health check failed.");
-  status.textContent="Reader connected. Ollama must also be running for AI tracking.";
+  const result=await cloudReaderRequest("/api/reader/status");
+  if(result.ready!==true)throw new Error("Cloud tracking needs its Browser Run and Workers AI bindings.");
+  status.textContent=`Cloud reader ready. Automatic checks run every ${result.automaticIntervalMinutes} minutes; this PC can be off.`;
  }catch(error){
-  status.textContent=NOREADER+" If it is already running, allow local-network access in your browser.";
+  status.textContent=readerError(error);
  }finally{button.disabled=false}
 };
 $("saveNotificationSettings").onclick=async()=>{
@@ -785,6 +790,41 @@ $("exp").onclick=()=>{
  const anchor=document.createElement("a");anchor.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/csv"}));anchor.download="deliveries.csv";anchor.click();
  $("io").textContent="Downloaded deliveries.csv.";
 };
+$("trackingWorkbookFile").onchange=async event=>{
+ const input=event.currentTarget,file=input.files[0],status=$("trackingWorkbookStatus");
+ if(!file)return;
+ status.textContent="Reading and importing the workbook in the background…";
+ try{
+  const imported=await parseTrackingWorkbook(await file.arrayBuffer());
+  const bookingKey=value=>String(value||"").trim().replace(/\s+/g,"").toUpperCase();
+  const trackingKey=value=>String(value||"").trim().replace(/\s+/g,"");
+  const byBooking=new Map(rows.map(record=>[bookingKey(record.booking),record]));
+  let updated=0,unchanged=0,unmatched=0,missingBooking=0,missingTracking=0,failed=0,stopped=false,firstFailure="";
+  for(let index=0;index<imported.length;index++){
+   const entry=imported[index],key=bookingKey(entry.booking);
+   if(!key){missingBooking++;continue}
+   const record=byBooking.get(key);
+   if(!record){unmatched++;continue}
+   const tracking=trackingKey(entry.tracking);
+   if(!tracking){missingTracking++;continue}
+   if(trackingKey(record.tracking)===tracking){unchanged++;continue}
+   status.textContent=`Importing matching bookings (${index+1} of ${imported.length})…`;
+   try{
+    const saved=await save({
+     ...record,tracking,status:"Pending",location:"",time:"",src:"",history:[],msg:"",
+     },false);
+    byBooking.set(key,saved);updated++;
+   }catch(error){
+    failed++;
+    if(!firstFailure)firstFailure=`${record.booking}: ${error.message||"update failed"}`;
+    if(error.status===401||error.status===403){stopped=true;break}
+   }
+  }
+  if(updated)renderAll();
+  status.textContent=`Excel import ${stopped?"stopped":"finished"}: ${updated} updated, ${unchanged} already matched, ${unmatched} bookings not found, ${missingBooking} rows without AWB/booking, ${missingTracking} rows without a tracking number${failed?`; ${failed} failed (${firstFailure})`:""}${stopped?"; remaining rows were not processed":""}.`;
+ }catch(error){status.textContent=error.message||"Could not read that Excel workbook."}
+ finally{input.value=""}
+};
 $("all").onclick=async()=>{
  const ready=rows.filter(r=>r.tracking&&r.carrier),io=$("deliveryFeedback");
  if(!ready.length){io.textContent="No deliveries have both a delivery number and agent yet.";return}
@@ -792,11 +832,11 @@ $("all").onclick=async()=>{
  for(let i=0;i<ready.length;i++){
   const record=ready[i];io.textContent=`Reading ${i+1} of ${ready.length}…`;
   try{
-   const saved=await applyResult(record,await callReader("/track",{booking:record.booking,tracking:record.tracking,carrier:record.carrier,link:linkFor(record)||""}),true);
+   const saved=await applyResult(record,await cloudReaderRequest("/api/bookings/"+encodeURIComponent(record.id)+"/carrier-read",{method:"POST"}),true);
    if(saved.msg&&/alert failed:/i.test(saved.msg))alertWarnings.push(`${record.booking}: ${saved.msg}`);
    updated++;
   }
-  catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===NOREADER)break}
+  catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===CLOUD_READER_OFFLINE)break}
  }
  if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}${alertWarnings.length?"; alert warning: "+alertWarnings[0]:""}`;
 };

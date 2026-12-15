@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import worker, {
   emailConfigurationIssue,
+  extractCarrierEvents,
   makePdf,
   mergeTimelineHistory,
   notificationClass,
   parseGatepassPdf,
   sendEmail,
   sendWhatsApp,
+  trackingPageUrl,
 } from "../src/worker.js";
 
 function officeCopyPdf() {
@@ -101,6 +103,49 @@ test("keeps the complete chronological tracking timeline and deduplicates refres
     "In transit",
     "Delivered",
   ]);
+});
+
+test("keeps only AI-extracted tracking events present in the carrier page text", async () => {
+  const env = {
+    AI: {
+      async run() {
+        return {
+          response: JSON.stringify({
+            found: true,
+            events: [
+              { status: "Delivered", location: "Main Hub", time: "2026-12-12 08:15" },
+              { status: "Out for delivery", location: "Unknown Depot", time: "2026-12-12 07:00" },
+            ],
+          }),
+        };
+      },
+    },
+  };
+  const events = await extractCarrierEvents(
+    env,
+    "dhl",
+    "TRACK123456",
+    "Tracking number TRACK123456. 2026-12-12 08:15 Delivered at Main Hub.",
+  );
+  assert.deepEqual(events, [
+    { status: "Delivered", location: "Main Hub", time: "2026-12-12 08:15" },
+  ]);
+});
+
+test("uses 17TRACK as the default lookup for every carrier and honors custom links", () => {
+  for (const carrier of ["jp", "dhl", "qatar", "other"]) {
+    const result = trackingPageUrl({ carrier, tracking: "CP003142498NP" });
+    assert.equal(result.url, "https://t.17track.net/en#nums=CP003142498NP");
+    assert.equal(result.is17Track, true);
+  }
+
+  const custom = trackingPageUrl({
+    carrier: "jp",
+    tracking: "CP003142498NP",
+    link: "https://track.example/parcel",
+  });
+  assert.equal(custom.url, "https://track.example/parcel");
+  assert.equal(custom.is17Track, false);
 });
 
 test("reports missing email configuration without making a provider request", () => {

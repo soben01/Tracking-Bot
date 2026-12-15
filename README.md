@@ -1,8 +1,9 @@
 # Tracking Bridge
 
-The site saves bookings and tracking history in Google Sheets. Live carrier-page
-reading and AI extraction run locally on your PC using Ollama. No paid AI API
-key or per-request AI charge is required.
+The site saves bookings and tracking history in Google Sheets. Scheduled and
+on-demand carrier reads run online through Cloudflare Browser Run and Workers
+AI; your PC and Ollama do not need to be running. Cloudflare usage may incur
+charges.
 
 ## Set up Google Sheets and deploy
 
@@ -28,12 +29,13 @@ key or per-request AI charge is required.
    `npx wrangler secret put ADMIN_PASSCODE`. Use a unique passphrase of at least
    16 characters; the short code `4565` is not accepted. Wrangler prompts for
    the value, which is not stored in the repository.
-5. Create a separate random service token and configure it with
+5. Only if you need the optional legacy/local background reader, create a
+   separate random service token and configure it with
    `npx wrangler secret put TRACKER_SERVICE_TOKEN`. Generate a token with
    `python -c "import secrets; print(secrets.token_urlsafe(32))"`, then keep
-   that same value private for the local reader configuration below. This
-   token lets the reader fetch active delivery numbers and submit verified
-   tracking events; never commit it.
+   that same value private for its configuration below. This token lets that
+   reader fetch active delivery numbers and submit verified tracking events;
+   never commit it. The Cloudflare reader does not use this token.
 6. Install Node.js/npm if needed, then install the Worker dependencies with
    `npm install`.
 7. Deploy the site and Worker: `npx wrangler deploy`.
@@ -47,9 +49,34 @@ The current Worker no longer reads or writes Cloudflare D1. Existing D1 data is
 not copied automatically; export any records you need before switching, and
 keep a backup of the old database until you verify the spreadsheet.
 
-## Start the AI tracking reader on your PC
+## Run automatic tracking in Cloudflare
 
-Install Python dependencies and the browser once:
+The Worker can check active deliveries every 15 minutes without your PC. It
+uses Cloudflare Browser Run to load 17TRACK by default and Workers AI to extract
+events; verified results are saved to Google Sheets and eligible status-change
+alerts are sent to the configured admin contacts. A delivery's custom tracking
+link overrides 17TRACK. The scheduled job does not save events that cannot be
+verified against the page text.
+
+The Wrangler configuration declares the `BROWSER` and `AI` bindings. Enable
+Browser Run and Workers AI for the Cloudflare account, then deploy with
+`npx wrangler deploy`. Cloudflare's Free plan currently includes 10 Browser Run
+minutes per day; further browser use and AI inference may incur usage charges.
+Check Cloudflare's current [Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/)
+and [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+Using Workers AI with `wrangler dev` also calls the Cloudflare service and may
+incur usage charges.
+
+Dashboard actions including **Read carrier**, **Save & Track with AI**,
+**Update all with AI**, and **Read pasted update** use the Cloudflare reader.
+No local service is required. If you also run the optional local background
+loop, it can duplicate the Cloudflare schedule; leave it disabled.
+
+## Optional: run the local tracking reader
+
+The local Python reader is not needed for the dashboard or its automatic cloud
+checks. To run it separately for local testing or CSV tracking, install its
+dependencies and browser:
 
 ```powershell
 Set-Location "Z:\PROJECTS\Tracking-Bot"
@@ -64,7 +91,7 @@ then download the free local model once:
 ollama pull qwen2.5:3b
 ```
 
-Keep Ollama running. The reader allows the production site and the deployed
+Keep Ollama running. The optional reader allows the production site and the deployed
 `workers.dev` site by default. For a different site URL, set its exact HTTPS
 origin before starting the reader:
 
@@ -77,29 +104,20 @@ python tracker.py --serve
 ```
 
 Set the API URL, service token, and interval in the Windows user environment
-used to start the reader so they remain available after sign-in. Keep the local
-reader, Ollama, and PC running; the dashboard can be closed. The reader checks
-active (not delivered) shipments immediately at startup and then every 15
-minutes. Carrier status alerts from these automatic reads are sent only when
-the status changes. Manual reads remain available with **Read carrier** and
-**Update all with AI**. The first browser request may prompt for localhost
-access.
+used to start the reader so they remain available after sign-in. Its optional
+background loop checks active (not delivered) shipments immediately at startup
+and then every 15 minutes. The dashboard does not use this local service.
 
-The reader opens the carrier's public tracking page and extracts all visible
-scan events into a chronological timeline. Repeated carrier events are
-deduplicated and prior timeline entries are kept across refreshes. If a carrier
-blocks automation or requires a login, open its page yourself and paste the
-tracking text into that delivery's **Updates** row, then choose **Read pasted
-update**. The app does not invent a status when it cannot verify events.
+The reader opens 17TRACK by default for each delivery number and extracts
+visible scan events into a chronological timeline. Japan Post updates are
+available through this default lookup. A delivery's custom tracking link
+overrides 17TRACK. Repeated events are deduplicated and prior timeline entries
+are kept across refreshes. If no events can be read, paste the tracking text
+into that delivery's **Updates** row and choose **Read pasted update**. The app
+does not invent a status when it cannot verify events.
 
 **Save & Track with AI** saves the delivery first, then immediately attempts a
 carrier lookup. **Update all with AI** remains a manual batch refresh.
-
-The local Python reader remains responsible for carrier-page reads and AI
-extraction. The dashboard sends those results to the authenticated Worker.
-Background tracking runs independently of the dashboard while the local reader,
-Ollama, and PC stay running. On-demand carrier reads are still available from
-**Read carrier**, **Save & Track with AI**, and **Update all with AI**.
 
 ## Import a gate pass from any device
 
@@ -116,6 +134,16 @@ Sheets; the original PDF is not stored.
 The Gatepass Summary shows both the date printed on the gate pass and the date
 it was first uploaded; uploading the same gate pass again preserves its original
 upload date.
+
+To import delivery numbers from Excel, open **Import / Export → Import delivery
+numbers (Excel)** and choose an `.xlsx` workbook to start importing immediately.
+Its first worksheet must contain
+an **AWB** (or **Booking**) column and a **Delivery Tracking no** column. Only
+rows with a matching booking and a non-empty tracking number are saved. Rows
+without a booking, unmatched bookings, and tracking numbers already on the
+matching delivery are skipped. The workbook is parsed in the browser and is not
+uploaded or stored. The table refreshes once after background processing instead
+of re-rendering after each booking.
 
 Manifest entries appear as pending deliveries. Add each carrier delivery
 number and choose its delivery agent directly in the full-width Deliveries

@@ -7,8 +7,14 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
+[browser]
+binding = "BROWSER"
+
+[ai]
+binding = "AI"
+
 [vars]
 RESEND_FROM_EMAIL = "alert@sobinupreti.com.np"
 
 [triggers]
-crons = ["15 4 * * *"]
+crons = ["15 4 * * *", "*/15 * * * *"]
