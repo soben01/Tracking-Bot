@@ -307,6 +307,7 @@ function linkFor(r){const tracking=encodeURIComponent(r.tracking);return r.link?
 
 let rows=[],gatepasses=[],cur=null,activeFilter="all",expandedRecentId=null,expandedDeliveryId=null;
 const CLOUD_READER_OFFLINE="Cloud reader is unavailable. Check your internet connection and try again.";
+const LOCAL_READER_URL="http://127.0.0.1:8765";
 async function api(path,options){
  const headers=new Headers(options&&options.headers||{});
  if(options&&options.body)headers.set("Content-Type","application/json");
@@ -625,6 +626,45 @@ async function cloudReaderRequest(path,options){
   throw error;
  }
 }
+async function localReaderRequest(record){
+ let response;
+ try{
+  response=await fetch(LOCAL_READER_URL+"/track",{
+   method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({
+    booking:record.booking||"",tracking:record.tracking,carrier:record.carrier,link:record.link||""
+   })
+  });
+ }catch{
+  throw new Error("Local reader is unavailable. Start `python tracker.py --serve` with Ollama running.");
+ }
+ const result=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(result.error||`Local reader request failed (${response.status}).`);
+ return result;
+}
+async function readCarrierWithFallback(record){
+ try{
+  return await cloudReaderRequest("/api/bookings/"+encodeURIComponent(record.id)+"/carrier-read",{method:"POST"});
+ }catch(error){
+  if(error.status!==429)throw error;
+  try{return await localReaderRequest(record)}
+  catch(localError){throw new Error(`${error.message} ${readerError(localError)}`)}
+ }
+}
+async function readCarrierBatchWithFallback(records){
+ try{
+  return await cloudReaderRequest("/api/bookings/carrier-read-batch",{
+   method:"POST",body:JSON.stringify({ids:records.map(record=>record.id)})
+  });
+ }catch(error){
+  if(error.status!==429)throw error;
+  const results=[];
+  try{
+   for(const record of records)results.push({id:record.id,...await localReaderRequest(record)});
+  }catch(localError){throw new Error(`${error.message} ${readerError(localError)}`)}
+  return {results};
+ }
+}
 async function applyResult(r,result,carrierRefresh=false,source="carrier page"){
  if(!result||!Array.isArray(result.events)||!result.events.length){
   const updated=await save({...r,msg:"Reader: "+((result&&result.error)||"No carrier events found.")});
@@ -665,7 +705,7 @@ async function lookup(r){
  if(!r.tracking||!r.carrier){setDeliveryMessage(r.id,"Enter a delivery number and delivery agent before tracking.");return}
  if(!button){$("deliveryFeedback").textContent="The delivery row is not visible. Clear the search or status filter and try again.";return}
  button.disabled=true;setDeliveryMessage(r.id,"Reading the carrier page…");
- try{await applyResult(r,await cloudReaderRequest("/api/bookings/"+encodeURIComponent(r.id)+"/carrier-read",{method:"POST"}),true)}
+ try{await applyResult(r,await readCarrierWithFallback(r),true)}
  catch(error){setDeliveryMessage(r.id,readerError(error))}
  finally{const current=deliveryRow(r.id)?.querySelector("[data-track-delivery]");if(current)current.disabled=false}
 }
@@ -835,9 +875,7 @@ $("all").onclick=async()=>{
    const batch=ready.slice(start,start+batchSize);
    io.textContent=`Reading deliveries ${start+1}-${start+batch.length} of ${ready.length}…`;
    try{
-    const response=await cloudReaderRequest("/api/bookings/carrier-read-batch",{
-     method:"POST",body:JSON.stringify({ids:batch.map(record=>record.id)})
-    });
+    const response=await readCarrierBatchWithFallback(batch);
     if(!Array.isArray(response.results))throw new Error("The reader returned an invalid batch response.");
     const results=new Map(response.results.map(result=>[result.id,result]));
     for(const record of batch){

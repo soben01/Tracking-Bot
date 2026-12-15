@@ -71,15 +71,15 @@ Using Workers AI with `wrangler dev` also calls the Cloudflare service and may
 incur usage charges.
 
 Dashboard actions including **Read carrier**, **Save & Track with AI**,
-**Update all with AI**, and **Read pasted update** use the Cloudflare reader.
-No local service is required. If you also run the optional local background
-loop, it can duplicate the Cloudflare schedule; leave it disabled.
+**Update all with AI**, and **Read pasted update** use Cloudflare by default.
+If Browser Run returns HTTP 429, carrier reads fall back to the local reader
+when it is running. The automatic schedule remains in Cloudflare.
 
 ## Optional: run the local tracking reader
 
-The local Python reader is not needed for the dashboard or its automatic cloud
-checks. To run it separately for local testing or CSV tracking, install its
-dependencies and browser:
+The local Python reader can provide on-demand tracking when Cloudflare Browser
+Run is rate-limited, or be used for local testing or CSV tracking. It does not
+replace the automatic Cloudflare schedule. Install its dependencies and browser:
 
 ```powershell
 Set-Location "Z:\PROJECTS\Tracking-Bot"
@@ -109,7 +109,8 @@ python tracker.py --serve
 Set the API URL, service token, and interval in the Windows user environment
 used to start the reader so they remain available after sign-in. Its optional
 background loop checks active (not delivered) shipments immediately at startup
-and then every 15 minutes. The dashboard does not use this local service.
+and then every 15 minutes. The dashboard can use this local service for on-demand
+reads when Cloudflare Browser Run is rate-limited.
 
 The reader opens 17TRACK by default for each delivery number and extracts
 visible scan events into a chronological timeline. Japan Post updates are
