@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import worker, {
+  browserRunFailure,
   emailConfigurationIssue,
   extractCarrierEvents,
   makePdf,
   mergeTimelineHistory,
   notificationClass,
   parseGatepassPdf,
+  readCarrierPage,
   sendEmail,
   sendWhatsApp,
   trackingPageUrl,
@@ -146,6 +148,55 @@ test("uses 17TRACK as the default lookup for every carrier and honors custom lin
   });
   assert.equal(custom.url, "https://track.example/parcel");
   assert.equal(custom.is17Track, false);
+});
+
+test("17TRACK lookups skip legacy carrier form interactions", async () => {
+  const page = {
+    async setDefaultNavigationTimeout() {},
+    async goto(url) {
+      this.url = url;
+    },
+    async waitForFunction(_predicate, _options, tracking) {
+      this.waitedForTracking = tracking;
+    },
+    async evaluate() {
+      return "TRACK123456 Sync Time: 2026-12-15 06:57 In transit";
+    },
+    async close() {},
+    locator() {
+      throw new Error("17TRACK results must not use the DPEX form.");
+    },
+  };
+  const browser = { async newPage() { return page; } };
+  const env = {
+    AI: {
+      async run() {
+        return {
+          response: JSON.stringify({
+            found: true,
+            events: [{ status: "In transit", location: "", time: "" }],
+          }),
+        };
+      },
+    },
+  };
+
+  const result = await readCarrierPage(browser, env, {
+    carrier: "dpex",
+    tracking: "TRACK123456",
+  });
+
+  assert.equal(page.url, "https://t.17track.net/en#nums=TRACK123456");
+  assert.equal(page.waitedForTracking, "TRACK123456");
+  assert.equal(result.events[0].status, "In transit");
+});
+
+test("reports Browser Run rate limits with a retry instruction", async () => {
+  const response = browserRunFailure(
+    new Error("Unable to create new browser code: 429: message: Rate limit exceeded"),
+  );
+  assert.equal(response.status, 429);
+  assert.match((await response.json()).error, /quota to reset/);
 });
 
 test("reports missing email configuration without making a provider request", () => {

@@ -57,6 +57,9 @@ events; verified results are saved to Google Sheets and eligible status-change
 alerts are sent to the configured admin contacts. A delivery's custom tracking
 link overrides 17TRACK. The scheduled job does not save events that cannot be
 verified against the page text.
+**Update all with AI** reuses a browser session for batches of up to 10
+deliveries. Cloudflare may still return HTTP 429 when Browser Run is rate-limited;
+wait for its quota to reset before retrying.
 
 The Wrangler configuration declares the `BROWSER` and `AI` bindings. Enable
 Browser Run and Workers AI for the Cloudflare account, then deploy with

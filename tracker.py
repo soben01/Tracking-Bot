@@ -253,10 +253,11 @@ def track_one(page, r):
                 arg=r["tracking"],
                 timeout=30000,
             )
+            text = page.inner_text("body")[:MAX_TRACKING_TEXT_CHARS]
         elif carrier == "dtdc" and page.locator("#captchaValue").count():
             res["error"] = "DTDC requires a CAPTCHA; the reader will not bypass it. Open the official page and paste the tracking update."
             return res
-        if carrier == "dpex":
+        elif carrier == "dpex":
             page.locator("#trackingNum").fill(r["tracking"])
             with page.expect_popup(timeout=15000) as popup_info:
                 page.locator("#search").click()

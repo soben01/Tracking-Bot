@@ -327,6 +327,30 @@ class TrackingEventTests(unittest.TestCase):
             "Dispatch from outward office of exchange",
         )
 
+    def test_17track_default_does_not_run_dpex_form_logic(self):
+        class FakePage:
+            def goto(self, url, **_kwargs):
+                self.url = url
+
+            def wait_for_function(self, *_args, **_kwargs):
+                pass
+
+            def inner_text(self, _selector):
+                return "TRACK123456 Sync Time: 2026-12-15 06:57 In transit"
+
+            def locator(self, _selector):
+                raise AssertionError("17TRACK results must not use the DPEX form.")
+
+        page = FakePage()
+        with patch("tracker.events_from_text", return_value=[{"status": "In transit"}]):
+            result = tracker.track_one(page, {
+                "tracking": "TRACK123456",
+                "carrier": "dpex",
+            })
+
+        self.assertEqual(page.url, "https://t.17track.net/en#nums=TRACK123456")
+        self.assertEqual(result["events"][0]["status"], "In transit")
+
 
 if __name__ == "__main__":
     unittest.main()

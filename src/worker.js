@@ -11,6 +11,7 @@ const LOGIN_MAX_ATTEMPTS = 5;
 const MAX_GATEPASS_PDF_BYTES = 8 * 1024 * 1024;
 const MAX_GATEPASS_PAGES = 10;
 const MAX_GATEPASS_ITEMS = 100;
+const MAX_TRACKING_BATCH_SIZE = 10;
 const MAX_TRACKING_TEXT_CHARS = 40000;
 const TRACKING_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 const EMAIL_SETTINGS_KEY = "notification_recipients";
@@ -1043,7 +1044,7 @@ export function trackingPageUrl(record) {
   return { carrier, url: parsed.href, is17Track: host === "t.17track.net" };
 }
 
-async function readCarrierPage(browser, env, record) {
+export async function readCarrierPage(browser, env, record) {
   const result = { checked_at: new Date().toISOString() };
   let page;
   let popupPage;
@@ -1066,8 +1067,7 @@ async function readCarrierPage(browser, env, record) {
     } else if (carrier === "dtdc" && await page.$("#captchaValue")) {
       result.error = "DTDC requires a CAPTCHA; automatic tracking will not bypass it.";
       return result;
-    }
-    if (carrier === "dpex") {
+    } else if (carrier === "dpex") {
       await page.locator("#trackingNum").fill(record.tracking);
       const popupPromise = new Promise((resolve) => page.once("popup", resolve));
       await page.locator("#search").click();
@@ -1129,15 +1129,34 @@ async function readCarrierPage(browser, env, record) {
   return result;
 }
 
-async function readCarrierOnline(env, record) {
+async function readCarrierBatchOnline(env, records) {
   if (!env.BROWSER) throw new Error("Cloudflare Browser Run is not configured.");
   if (!env.AI) throw new Error("Workers AI is not configured.");
   const browser = await puppeteer.launch(env.BROWSER);
   try {
-    return await readCarrierPage(browser, env, record);
+    const results = [];
+    for (const record of records) {
+      results.push({ id: record.id, ...await readCarrierPage(browser, env, record) });
+    }
+    return results;
   } finally {
     await browser.close();
   }
+}
+
+async function readCarrierOnline(env, record) {
+  const [result] = await readCarrierBatchOnline(env, [record]);
+  return result;
+}
+
+export function browserRunFailure(error) {
+  const message = error instanceof Error ? error.message : "Cloud carrier read failed.";
+  if (/\b429\b|rate limit exceeded/i.test(message)) {
+    return json({
+      error: "Cloudflare Browser Run is rate-limited. Wait for its quota to reset, then retry.",
+    }, 429);
+  }
+  return json({ error: message }, 502);
 }
 
 async function runAutomaticCarrierTracking(env) {
@@ -1502,6 +1521,49 @@ export default {
         }
       }
 
+      if (url.pathname === "/api/bookings/carrier-read-batch") {
+        if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+        const input = await request.json().catch(() => null);
+        if (!input || !Array.isArray(input.ids) || input.ids.length < 1 ||
+            input.ids.length > MAX_TRACKING_BATCH_SIZE ||
+            input.ids.some((id) => typeof id !== "string" || !id.trim() || id.length > 200) ||
+            new Set(input.ids).size !== input.ids.length) {
+          return json({ error: `Provide 1 to ${MAX_TRACKING_BATCH_SIZE} unique delivery IDs.` }, 400);
+        }
+        let bookings;
+        try {
+          const bookingsById = new Map(
+            (await sheetRows(env, "bookings")).map((row) => {
+              const booking = JSON.parse(row.data);
+              return [booking.id, booking];
+            }),
+          );
+          bookings = input.ids.map((id) => bookingsById.get(id));
+          if (bookings.some((booking) => !booking)) {
+            return json({ error: "One or more deliveries were not found." }, 404);
+          }
+          if (bookings.some((booking) => !booking.tracking || !booking.carrier)) {
+            return json({ error: "All deliveries need a tracking number and carrier." }, 400);
+          }
+        } catch (error) {
+          console.error(
+            "Could not load deliveries for a carrier batch read:",
+            error instanceof Error ? error.message : error,
+          );
+          const message = error instanceof Error ? error.message : "Could not load deliveries.";
+          return json({ error: message }, 502);
+        }
+        try {
+          return json({ results: await readCarrierBatchOnline(env, bookings) });
+        } catch (error) {
+          console.error(
+            "Cloud carrier batch read failed:",
+            error instanceof Error ? error.message : error,
+          );
+          return browserRunFailure(error);
+        }
+      }
+
       const carrierReadMatch = url.pathname.match(/^\/api\/bookings\/([^/]+)\/carrier-read$/);
       if (carrierReadMatch) {
         if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
@@ -1518,7 +1580,7 @@ export default {
         } catch (error) {
           const message = error instanceof Error ? error.message : "Cloud carrier read failed.";
           console.error(`Cloud carrier read failed for ${booking.booking || booking.id}:`, message);
-          return json({ error: message }, 502);
+          return browserRunFailure(error);
         }
       }
 

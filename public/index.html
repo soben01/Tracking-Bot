@@ -826,19 +826,39 @@ $("trackingWorkbookFile").onchange=async event=>{
  finally{input.value=""}
 };
 $("all").onclick=async()=>{
- const ready=rows.filter(r=>r.tracking&&r.carrier),io=$("deliveryFeedback");
+ const button=$("all"),ready=rows.filter(r=>r.tracking&&r.carrier),io=$("deliveryFeedback");
  if(!ready.length){io.textContent="No deliveries have both a delivery number and agent yet.";return}
- let updated=0,failed=0;const alertWarnings=[];
- for(let i=0;i<ready.length;i++){
-  const record=ready[i];io.textContent=`Reading ${i+1} of ${ready.length}…`;
-  try{
-   const saved=await applyResult(record,await cloudReaderRequest("/api/bookings/"+encodeURIComponent(record.id)+"/carrier-read",{method:"POST"}),true);
-   if(saved.msg&&/alert failed:/i.test(saved.msg))alertWarnings.push(`${record.booking}: ${saved.msg}`);
-   updated++;
+ let checked=0,updated=0,failed=0,unattempted=0,issue="";const alertWarnings=[],batchSize=10;
+ button.disabled=true;
+ try{
+  for(let start=0;start<ready.length;start+=batchSize){
+   const batch=ready.slice(start,start+batchSize);
+   io.textContent=`Reading deliveries ${start+1}-${start+batch.length} of ${ready.length}…`;
+   try{
+    const response=await cloudReaderRequest("/api/bookings/carrier-read-batch",{
+     method:"POST",body:JSON.stringify({ids:batch.map(record=>record.id)})
+    });
+    if(!Array.isArray(response.results))throw new Error("The reader returned an invalid batch response.");
+    const results=new Map(response.results.map(result=>[result.id,result]));
+    for(const record of batch){
+     const result=results.get(record.id);
+     if(!result){failed++;issue="The reader omitted a delivery from its batch response.";continue}
+     checked++;
+     try{
+      const saved=await applyResult(record,result,true);
+      if(Array.isArray(result.events)&&result.events.length)updated++;else failed++;
+      if(saved.msg&&/alert failed:/i.test(saved.msg))alertWarnings.push(`${record.booking}: ${saved.msg}`);
+     }catch(error){failed++;issue=readerError(error)}
+    }
+   }catch(error){
+    failed+=batch.length;issue=readerError(error);
+    if(error.status===401||error.status===403||error.status===429||issue===CLOUD_READER_OFFLINE){
+     unattempted=ready.length-start-batch.length;break;
+    }
+   }
   }
-  catch(error){failed++;io.textContent=readerError(error);if(readerError(error)===CLOUD_READER_OFFLINE)break}
- }
- if(io.textContent.startsWith("Reading "))io.textContent=`Checked ${updated} deliveries${failed?"; "+failed+" need attention":""}${alertWarnings.length?"; alert warning: "+alertWarnings[0]:""}`;
+ }finally{button.disabled=false}
+ io.textContent=`Checked ${checked} deliveries; ${updated} updated${failed?`; ${failed} failed`:""}${unattempted?`; ${unattempted} not attempted`:""}${issue?`. ${issue}`:""}${alertWarnings.length?`; alert warning: ${alertWarnings[0]}`:""}`;
 };
 $("imp").onclick=()=>$("imf").click();
 $("imf").onchange=async event=>{
